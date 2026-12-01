@@ -1,4 +1,5 @@
 use crate::database::Database;
+use crate::local_models::LocalModelsService;
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthManager;
 use crate::services::{ProxyService, UsageCache};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ pub struct AppState {
     // 内部已使用细粒度锁（accounts/access_tokens/refresh_locks），所有方法均为
     // `&self`，无需外层 RwLock；避免持有粗粒度锁跨网络刷新导致的连锁阻塞。
     pub codex_oauth_manager: Arc<CodexOAuthManager>,
+    pub local_models: Arc<LocalModelsService>,
 }
 
 impl AppState {
@@ -20,12 +22,14 @@ impl AppState {
         let codex_oauth_manager =
             Arc::new(CodexOAuthManager::new(crate::config::get_app_config_dir()));
         let proxy_service = ProxyService::new(db.clone());
+        let local_models = Arc::new(LocalModelsService::new());
 
         Self {
             db,
             proxy_service,
             usage_cache: Arc::new(UsageCache::new()),
             codex_oauth_manager,
+            local_models,
         }
     }
 }

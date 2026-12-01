@@ -30,6 +30,7 @@ mod jsonc_document;
 mod kimi_config;
 mod kimi_session;
 mod lightweight;
+mod local_models;
 #[cfg(target_os = "linux")]
 mod linux_fix;
 pub mod live;
@@ -1956,6 +1957,19 @@ pub fn run() {
             commands::delete_daily_memory_file,
             commands::search_daily_memory_files,
             commands::open_workspace_directory,
+            commands::local_models_get_overview,
+            commands::local_models_select_device,
+            commands::local_models_scan_ssh_device,
+            commands::local_models_add_ssh_device,
+            commands::local_models_remove_ssh_device,
+            commands::local_models_start_deploy,
+            commands::local_models_cancel_deploy,
+            commands::local_models_upgrade_context,
+            commands::local_models_start_service,
+            commands::local_models_stop_service,
+            commands::local_models_remove_service,
+            commands::local_models_set_keep_alive,
+            commands::local_models_bind_tools,
         ]);
 
     let app = builder
@@ -2073,6 +2087,7 @@ pub fn run() {
 /// 客户端不能一直指着代理：开机自启默认关闭，CC Switch 一关客户端就连不上了。
 pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     if let Some(state) = app_handle.try_state::<store::AppState>() {
+        state.local_models.shutdown_non_keepalive().await;
         crate::mode::controller::detach_all(state.inner()).await;
         // 切换后几秒内退出：给开着的 Claude Code 会话写的空值墓碑现在删掉（刚写的最多等 3 秒），
         // 不留到下次启动

@@ -278,6 +278,14 @@ impl Database {
         .map_err(|e| AppError::Database(e.to_string()))?;
         Self::create_request_logs_usage_indexes_if_supported(conn)?;
 
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_providers_app_local_source
+             ON providers(app_type, json_extract(meta, '$.localSource.sourceId'))
+             WHERE json_extract(meta, '$.localSource.sourceId') IS NOT NULL",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
         // 11. Model Pricing 表
         conn.execute(
             "CREATE TABLE IF NOT EXISTS model_pricing (

@@ -244,6 +244,18 @@ export interface ProviderMeta {
   githubAccountId?: string;
   // Stack 模式下这家 Claude Code 供应商发布的模型；没有时按模型映射发布，空列表什么都不发布
   stackModels?: ClaudeStackModel[];
+  // 本地模型服务来源（`localSource`，供本地模型幂等绑定与更新）
+  localSource?: LocalSourceMeta;
+}
+
+export interface LocalSourceMeta {
+  sourceId: string;
+  deviceId?: string;
+  engine?: string;
+  servedName: string;
+  effectiveContext?: number;
+  modelId?: string;
+  endpointUrl?: string;
 }
 
 // Stack 模式下 Claude Code 供应商发布的一个模型

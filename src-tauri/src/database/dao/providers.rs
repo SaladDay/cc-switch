@@ -872,6 +872,79 @@ impl Database {
 
         Ok(true)
     }
+
+    pub fn find_provider_by_local_source_id(
+        &self,
+        app_type: &str,
+        source_id: &str,
+    ) -> Result<Option<Provider>, AppError> {
+        let provider_id: Option<String> = {
+            let conn = lock_conn!(self.conn);
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id FROM providers
+                     WHERE app_type = ?1 AND json_extract(meta, '$.localSource.sourceId') = ?2
+                     LIMIT 1",
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            match stmt.query_row(params![app_type, source_id], |row| row.get(0)) {
+                Ok(id) => Some(id),
+                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                Err(e) => return Err(AppError::Database(e.to_string())),
+            }
+        };
+
+        match provider_id {
+            Some(id) => self.get_provider_by_id(&id, app_type),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_active_local_source_bindings(
+        &self,
+    ) -> Result<Vec<LocalSourceBindingRow>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT app_type, id, json_extract(meta, '$.localSource.sourceId'), is_current,
+                        json_extract(meta, '$.liveConfigManaged')
+                 FROM providers
+                 WHERE json_extract(meta, '$.localSource.sourceId') IS NOT NULL",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let managed_raw: Option<serde_json::Value> = row
+                    .get::<_, Option<rusqlite::types::Value>>(4)?
+                    .and_then(|v| match v {
+                        rusqlite::types::Value::Integer(i) => Some(serde_json::Value::Bool(i != 0)),
+                        _ => None,
+                    });
+                Ok(LocalSourceBindingRow {
+                    app_type: row.get(0)?,
+                    provider_id: row.get(1)?,
+                    source_id: row.get(2)?,
+                    is_current: row.get(3)?,
+                    live_config_managed: managed_raw.and_then(|v| v.as_bool()),
+                })
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| AppError::Database(e.to_string()))?);
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalSourceBindingRow {
+    pub app_type: String,
+    pub provider_id: String,
+    pub source_id: String,
+    pub is_current: bool,
+    pub live_config_managed: Option<bool>,
 }
 
 #[cfg(test)]

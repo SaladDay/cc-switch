@@ -674,6 +674,31 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack_models: Option<Vec<ClaudeStackModel>>,
+    /// 本地模型服务来源（`localSource`，供本地模型幂等绑定与更新）
+    #[serde(
+        rename = "localSource",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub local_source: Option<LocalSourceMeta>,
+}
+
+/// 本地模型服务在供应商元数据里的来源标识。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSourceMeta {
+    pub source_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    pub served_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_context: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_url: Option<String>,
 }
 
 /// Stack 模式下 Claude Code 供应商发布的一个模型。

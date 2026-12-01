@@ -4326,7 +4326,8 @@
       "stack": "Aggregation"
     },
     "needsAttention": "Erfordert Aufmerksamkeit",
-    "back": "Zurück"
+    "back": "Zurück",
+    "localModels": "Lokale Modelle"
   },
   "appsPage": {
     "showInSidebar": "{{name}} in der Seitenleiste anzeigen",
@@ -5301,5 +5302,128 @@
     "installFailed": "Update-Installation fehlgeschlagen",
     "downloadingInline": "Neue Version wird im Hintergrund heruntergeladen…",
     "downloadedInline": "Heruntergeladen"
+  },
+  "localModels": {
+    "title": "Lokale Modelle",
+    "helpLabel": "Local model help",
+    "helpContent": "Detect models running on this device or remote SSH machines, install recommended coding models with safe context windows, and bind them into your AI coding tools with one click.",
+    "loading": "Hardware und lokale Dienste werden erkannt...",
+    "installed": "Installiert",
+    "recommended": "Empfohlen",
+    "paretoBadge": "Top Pick",
+    "keepAlive": "Keep running when app closes",
+    "tabs": {
+      "discover": "Entdecken",
+      "myModels": "Meine Modelle"
+    },
+    "fit": {
+      "fit": "Passt gut",
+      "tight": "Knapp",
+      "noFit": "Zu groß"
+    },
+    "status": {
+      "running": "Läuft",
+      "external": "Extern",
+      "stopped": "Gestoppt",
+      "error": "Fehler",
+      "autoUpgradeOnBind": "Beim Verbinden optimiert"
+    },
+    "engine": {
+      "ollama": "Ollama",
+      "mlx": "MLX",
+      "llama_cpp": "llama.cpp",
+      "lm_studio": "LM Studio",
+      "vllm": "vLLM",
+      "sglang": "SGLang"
+    },
+    "actions": {
+      "refresh": "Aktualisieren",
+      "install": "Installieren",
+      "manage": "Verwalten",
+      "useModel": "Verbinden",
+      "bindTools": "Tools verbinden",
+      "start": "Starten",
+      "stop": "Stoppen",
+      "remove": "Entfernen",
+      "details": "Details"
+    },
+    "myModels": {
+      "title": "Meine Modelle",
+      "empty": "Noch keine lokalen Modelle erkannt. Installiere ein empfohlenes Modell unter Entdecken."
+    },
+    "pareto": {
+      "title": "Speed & Quality Frontier",
+      "frontierLegend": "Recommended frontier",
+      "candidateLegend": "Other options",
+      "baselineLegend": "Sonnet 4.5",
+      "yAxis": "Coding score",
+      "xAxis": "Tempo tok/s",
+      "ariaLabel": "Pareto frontier chart comparing coding score and speed",
+      "scoreValue": "Punkte {{score}}"
+    },
+    "discover": {
+      "title": "Modelle entdecken",
+      "fitsTitle": "Passende Modelle",
+      "moreButton": "Mehr Modelle",
+      "empty": "Keine passenden Modelle für den Speicher dieses Geräts. Gerät wechseln oder alle Modelle ansehen.",
+      "moreCount": "Alle {{count}} Modelle",
+      "scoreMetric": "Coding {{score}}",
+      "speedMetric": "~{{speed}} tok/s",
+      "memoryMetric": "~{{gb}} GB"
+    },
+    "install": {
+      "engineLabel": "Choose runtime",
+      "bindAfterInstall": "Connect to tools automatically",
+      "startDeploy": "Install & start"
+    },
+    "deploy": {
+      "title": "Deploying Model",
+      "stagePreparing": "Preparing runtime",
+      "stageDownloading": "Downloading model weights",
+      "stageConfiguring": "Configuring coding context",
+      "stageStarting": "Starting local server",
+      "stageVerifying": "Verifying endpoint",
+      "stageReady": "Ready to use",
+      "stageFailed": "Bereitstellung fehlgeschlagen",
+      "stageCancelled": "Bereitstellung abgebrochen",
+      "cancel": "Cancel deploy"
+    },
+    "detail": {
+      "engine": "Runtime",
+      "status": "Status",
+      "diskSize": "Model size",
+      "advanced": "Advanced connection info",
+      "endpoint": "Endpoint URL",
+      "servedName": "Model identifier"
+    },
+    "more": {
+      "title": "All Models",
+      "searchPlaceholder": "Search models...",
+      "filterAll": "All",
+      "filterFitOnly": "Fits my device"
+    },
+    "bind": {
+      "title": "{{name}} mit Tools verbinden",
+      "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
+      "confirm": "Verbindungen anwenden",
+      "success": "Connected local model to selected tools"
+    },
+    "ssh": {
+      "addButton": "Add SSH machine",
+      "remove": "Remove SSH machine",
+      "dialogTitle": "Add SSH Machine",
+      "targetLabel": "SSH target",
+      "nameLabel": "Display name (optional)",
+      "namePlaceholder": "Lab GPU server",
+      "probe": "Test connection",
+      "save": "Save machine",
+      "added": "Added remote machine"
+    },
+    "remove": {
+      "title": "{{name}} entfernen",
+      "message": "This disconnects the model from your tools and removes it from your managed list.",
+      "deleteWeights": "Also delete downloaded local model files",
+      "success": "Removed local model"
+    }
   }
 }

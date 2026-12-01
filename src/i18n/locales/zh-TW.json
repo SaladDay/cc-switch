@@ -4326,7 +4326,8 @@
       "stack": "聚合"
     },
     "needsAttention": "需要處理",
-    "back": "返回"
+    "back": "返回",
+    "localModels": "本地模型"
   },
   "appsPage": {
     "showInSidebar": "在側欄顯示 {{name}}",
@@ -5301,5 +5302,128 @@
     "installFailed": "安裝更新失敗",
     "downloadingInline": "正在背景下載新版本…",
     "downloadedInline": "已下載完畢"
+  },
+  "localModels": {
+    "title": "本地模型",
+    "helpLabel": "本地模型說明",
+    "helpContent": "自動偵測本機與 SSH 裝置硬體及本地模型服務，挑選最適合目前記憶體的程式模型並一鍵綁定到工具。",
+    "loading": "正在掃描硬體與本地模型服務...",
+    "installed": "已安裝",
+    "recommended": "推薦",
+    "paretoBadge": "優選",
+    "keepAlive": "結束應用後保持背景執行",
+    "tabs": {
+      "discover": "探索模型",
+      "myModels": "我的模型"
+    },
+    "fit": {
+      "fit": "流暢執行",
+      "tight": "勉強可用",
+      "noFit": "記憶體不足"
+    },
+    "status": {
+      "running": "執行中",
+      "external": "外部服務",
+      "stopped": "已停止",
+      "error": "異常",
+      "autoUpgradeOnBind": "綁定時自動最佳化"
+    },
+    "engine": {
+      "ollama": "Ollama",
+      "mlx": "MLX",
+      "llama_cpp": "llama.cpp",
+      "lm_studio": "LM Studio",
+      "vllm": "vLLM",
+      "sglang": "SGLang"
+    },
+    "actions": {
+      "refresh": "重新整理",
+      "install": "安裝",
+      "manage": "管理",
+      "useModel": "接入工具",
+      "bindTools": "綁定工具",
+      "start": "啟動",
+      "stop": "停止",
+      "remove": "移除",
+      "details": "詳細資訊"
+    },
+    "myModels": {
+      "title": "我的模型",
+      "empty": "尚未偵測到本地模型，可在探索模型頁安裝推薦模型。"
+    },
+    "pareto": {
+      "title": "效果與速度曲線",
+      "frontierLegend": "推薦前沿",
+      "candidateLegend": "其他可選",
+      "baselineLegend": "Sonnet 4.5",
+      "yAxis": "程式能力",
+      "xAxis": "速度 tok/s",
+      "ariaLabel": "程式能力與速度柏拉圖前沿圖",
+      "scoreValue": "程式分 {{score}}"
+    },
+    "discover": {
+      "title": "探索模型",
+      "fitsTitle": "相容模型",
+      "moreButton": "更多模型",
+      "empty": "目前裝置記憶體暫無相容模型，可切換裝置或檢視全部模型。",
+      "moreCount": "全部 {{count}} 個模型",
+      "scoreMetric": "程式 {{score}}",
+      "speedMetric": "約 {{speed}} tok/s",
+      "memoryMetric": "約 {{gb}} GB"
+    },
+    "install": {
+      "engineLabel": "選擇執行引擎",
+      "bindAfterInstall": "安裝後自動連接",
+      "startDeploy": "開始安裝"
+    },
+    "deploy": {
+      "title": "正在部署模型",
+      "stagePreparing": "準備執行環境",
+      "stageDownloading": "下載模型檔案",
+      "stageConfiguring": "設定程式上下文",
+      "stageStarting": "啟動本地服務",
+      "stageVerifying": "驗證服務可用性",
+      "stageReady": "安裝完成",
+      "stageFailed": "部署失敗",
+      "stageCancelled": "已取消部署",
+      "cancel": "取消安裝"
+    },
+    "detail": {
+      "engine": "執行引擎",
+      "status": "狀態",
+      "diskSize": "模型大小",
+      "advanced": "進階連線資訊",
+      "endpoint": "服務位址",
+      "servedName": "模型識別碼"
+    },
+    "more": {
+      "title": "全部模型",
+      "searchPlaceholder": "搜尋模型...",
+      "filterAll": "全部",
+      "filterFitOnly": "僅顯示本機適用"
+    },
+    "bind": {
+      "title": "將 {{name}} 連接到工具",
+      "autoUpgradeNotice": "綁定時將自動最佳化 Ollama 上下文設定，避免寫碼過程截斷。",
+      "confirm": "套用綁定",
+      "success": "已將本地模型連接至所選工具"
+    },
+    "ssh": {
+      "addButton": "新增 SSH 機器",
+      "remove": "移除 SSH 機器",
+      "dialogTitle": "新增 SSH 遠端機器",
+      "targetLabel": "SSH 位址",
+      "nameLabel": "顯示名稱（選填）",
+      "namePlaceholder": "GPU 伺服器",
+      "probe": "測試連線",
+      "save": "儲存機器",
+      "added": "已新增遠端機器"
+    },
+    "remove": {
+      "title": "移除 {{name}}",
+      "message": "此操作會中斷模型與工具的連接並從清單中移除。",
+      "deleteWeights": "同時刪除本地模型檔案",
+      "success": "已移除本地模型"
+    }
   }
 }

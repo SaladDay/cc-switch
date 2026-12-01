@@ -4326,7 +4326,8 @@
       "stack": "集約"
     },
     "needsAttention": "対応が必要",
-    "back": "戻る"
+    "back": "戻る",
+    "localModels": "ローカルモデル"
   },
   "appsPage": {
     "showInSidebar": "{{name}} をサイドバーに表示",
@@ -5301,5 +5302,128 @@
     "installFailed": "アップデートのインストールに失敗しました",
     "downloadingInline": "新しいバージョンをバックグラウンドでダウンロード中…",
     "downloadedInline": "ダウンロード完了"
+  },
+  "localModels": {
+    "title": "ローカルモデル",
+    "helpLabel": "Local model help",
+    "helpContent": "Detect models running on this device or remote SSH machines, install recommended coding models with safe context windows, and bind them into your AI coding tools with one click.",
+    "loading": "ハードウェアとローカルサービスを検出しています...",
+    "installed": "インストール済み",
+    "recommended": "推奨",
+    "paretoBadge": "おすすめ",
+    "keepAlive": "アプリ終了後もバックグラウンド実行を継続",
+    "tabs": {
+      "discover": "モデルを探す",
+      "myModels": "マイモデル"
+    },
+    "fit": {
+      "fit": "快適",
+      "tight": "ぎりぎり",
+      "noFit": "メモリ不足"
+    },
+    "status": {
+      "running": "稼働中",
+      "external": "外部",
+      "stopped": "停止中",
+      "error": "エラー",
+      "autoUpgradeOnBind": "接続時に自動最適化"
+    },
+    "engine": {
+      "ollama": "Ollama",
+      "mlx": "MLX",
+      "llama_cpp": "llama.cpp",
+      "lm_studio": "LM Studio",
+      "vllm": "vLLM",
+      "sglang": "SGLang"
+    },
+    "actions": {
+      "refresh": "更新",
+      "install": "インストール",
+      "manage": "管理",
+      "useModel": "ツールに接続",
+      "bindTools": "接続設定",
+      "start": "起動",
+      "stop": "停止",
+      "remove": "削除",
+      "details": "詳細"
+    },
+    "myModels": {
+      "title": "マイモデル",
+      "empty": "ローカルモデルはまだありません。モデルを探すタブからインストールできます。"
+    },
+    "pareto": {
+      "title": "速度と性能のフロンティア",
+      "frontierLegend": "推奨フロンティア",
+      "candidateLegend": "その他の候補",
+      "baselineLegend": "Sonnet 4.5",
+      "yAxis": "Coding score",
+      "xAxis": "速度 tok/s",
+      "ariaLabel": "Pareto frontier chart comparing coding score and speed",
+      "scoreValue": "スコア {{score}}"
+    },
+    "discover": {
+      "title": "モデルを探す",
+      "fitsTitle": "対応モデル",
+      "moreButton": "その他のモデル",
+      "empty": "このデバイスのメモリに合うモデルがありません。デバイスを切り替えるか全モデルを確認してください。",
+      "moreCount": "全 {{count}} モデル",
+      "scoreMetric": "コーディング {{score}}",
+      "speedMetric": "約 {{speed}} tok/s",
+      "memoryMetric": "約 {{gb}} GB"
+    },
+    "install": {
+      "engineLabel": "ランタイムを選択",
+      "bindAfterInstall": "インストール後に自動接続",
+      "startDeploy": "インストール開始"
+    },
+    "deploy": {
+      "title": "モデルをデプロイ中",
+      "stagePreparing": "Preparing runtime",
+      "stageDownloading": "Downloading model weights",
+      "stageConfiguring": "Configuring coding context",
+      "stageStarting": "Starting local server",
+      "stageVerifying": "Verifying endpoint",
+      "stageReady": "準備完了",
+      "stageFailed": "デプロイに失敗しました",
+      "stageCancelled": "デプロイをキャンセルしました",
+      "cancel": "キャンセル"
+    },
+    "detail": {
+      "engine": "Runtime",
+      "status": "Status",
+      "diskSize": "Model size",
+      "advanced": "Advanced connection info",
+      "endpoint": "Endpoint URL",
+      "servedName": "Model identifier"
+    },
+    "more": {
+      "title": "All Models",
+      "searchPlaceholder": "Search models...",
+      "filterAll": "All",
+      "filterFitOnly": "Fits my device"
+    },
+    "bind": {
+      "title": "{{name}} をツールに接続",
+      "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
+      "confirm": "接続を適用",
+      "success": "ローカルモデルを選択したツールに接続しました"
+    },
+    "ssh": {
+      "addButton": "SSH マシンを追加",
+      "remove": "SSH マシンを削除",
+      "dialogTitle": "SSH マシンを追加",
+      "targetLabel": "SSH target",
+      "nameLabel": "Display name (optional)",
+      "namePlaceholder": "Lab GPU server",
+      "probe": "接続テスト",
+      "save": "保存",
+      "added": "リモートマシンを追加しました"
+    },
+    "remove": {
+      "title": "{{name}} を削除",
+      "message": "This disconnects the model from your tools and removes it from your managed list.",
+      "deleteWeights": "ダウンロード済みのモデルファイルも削除",
+      "success": "ローカルモデルを削除しました"
+    }
   }
 }

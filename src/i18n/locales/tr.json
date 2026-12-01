@@ -4257,7 +4257,8 @@
       "stack": "Birleştirme"
     },
     "needsAttention": "Dikkat edilmesi gerekiyor",
-    "back": "Geri"
+    "back": "Geri",
+    "localModels": "Yerel Modeller"
   },
   "appsPage": {
     "showInSidebar": "Kenar çubuğunda {{name}}'yi göster",
@@ -5301,5 +5302,128 @@
     "installFailed": "Güncelleme kurulamadı",
     "downloadingInline": "Yeni sürüm arka planda indiriliyor…",
     "downloadedInline": "İndirildi"
+  },
+  "localModels": {
+    "title": "Yerel Modeller",
+    "helpLabel": "Local model help",
+    "helpContent": "Detect models running on this device or remote SSH machines, install recommended coding models with safe context windows, and bind them into your AI coding tools with one click.",
+    "loading": "Donanım ve yerel servisler taranıyor...",
+    "installed": "Kurulu",
+    "recommended": "Önerilen",
+    "paretoBadge": "Top Pick",
+    "keepAlive": "Keep running when app closes",
+    "tabs": {
+      "discover": "Keşfet",
+      "myModels": "Modellerim"
+    },
+    "fit": {
+      "fit": "Uyumlu",
+      "tight": "Sınırda",
+      "noFit": "Sığmıyor"
+    },
+    "status": {
+      "running": "Çalışıyor",
+      "external": "Harici",
+      "stopped": "Durduruldu",
+      "error": "Hata",
+      "autoUpgradeOnBind": "Bağlanırken otomatik ayarlanır"
+    },
+    "engine": {
+      "ollama": "Ollama",
+      "mlx": "MLX",
+      "llama_cpp": "llama.cpp",
+      "lm_studio": "LM Studio",
+      "vllm": "vLLM",
+      "sglang": "SGLang"
+    },
+    "actions": {
+      "refresh": "Yenile",
+      "install": "Kur",
+      "manage": "Yönet",
+      "useModel": "Bağla",
+      "bindTools": "Araçları bağla",
+      "start": "Başlat",
+      "stop": "Durdur",
+      "remove": "Kaldır",
+      "details": "Ayrıntılar"
+    },
+    "myModels": {
+      "title": "Modellerim",
+      "empty": "Henüz yerel model algılanmadı. Keşfet sekmesinden önerilen bir model kurun."
+    },
+    "pareto": {
+      "title": "Speed & Quality Frontier",
+      "frontierLegend": "Recommended frontier",
+      "candidateLegend": "Other options",
+      "baselineLegend": "Sonnet 4.5",
+      "yAxis": "Coding score",
+      "xAxis": "Hız tok/s",
+      "ariaLabel": "Pareto frontier chart comparing coding score and speed",
+      "scoreValue": "Puan {{score}}"
+    },
+    "discover": {
+      "title": "Modelleri Keşfet",
+      "fitsTitle": "Uyumlu Modeller",
+      "moreButton": "Daha fazla model",
+      "empty": "Bu cihazın belleğine uyan model yok. Cihazı değiştirin veya tüm modellere bakın.",
+      "moreCount": "Tüm {{count}} model",
+      "scoreMetric": "Kod {{score}}",
+      "speedMetric": "~{{speed}} tok/s",
+      "memoryMetric": "~{{gb}} GB"
+    },
+    "install": {
+      "engineLabel": "Choose runtime",
+      "bindAfterInstall": "Connect to tools automatically",
+      "startDeploy": "Install & start"
+    },
+    "deploy": {
+      "title": "Deploying Model",
+      "stagePreparing": "Preparing runtime",
+      "stageDownloading": "Downloading model weights",
+      "stageConfiguring": "Configuring coding context",
+      "stageStarting": "Starting local server",
+      "stageVerifying": "Verifying endpoint",
+      "stageReady": "Ready to use",
+      "stageFailed": "Dağıtım başarısız",
+      "stageCancelled": "Dağıtım iptal edildi",
+      "cancel": "Cancel deploy"
+    },
+    "detail": {
+      "engine": "Runtime",
+      "status": "Status",
+      "diskSize": "Model size",
+      "advanced": "Advanced connection info",
+      "endpoint": "Endpoint URL",
+      "servedName": "Model identifier"
+    },
+    "more": {
+      "title": "All Models",
+      "searchPlaceholder": "Search models...",
+      "filterAll": "All",
+      "filterFitOnly": "Fits my device"
+    },
+    "bind": {
+      "title": "{{name}} modelini araçlara bağla",
+      "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
+      "confirm": "Bağlantıları uygula",
+      "success": "Connected local model to selected tools"
+    },
+    "ssh": {
+      "addButton": "Add SSH machine",
+      "remove": "Remove SSH machine",
+      "dialogTitle": "Add SSH Machine",
+      "targetLabel": "SSH target",
+      "nameLabel": "Display name (optional)",
+      "namePlaceholder": "Lab GPU server",
+      "probe": "Test connection",
+      "save": "Save machine",
+      "added": "Added remote machine"
+    },
+    "remove": {
+      "title": "{{name}} kaldır",
+      "message": "This disconnects the model from your tools and removes it from your managed list.",
+      "deleteWeights": "Also delete downloaded local model files",
+      "success": "Removed local model"
+    }
   }
 }

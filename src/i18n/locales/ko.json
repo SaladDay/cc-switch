@@ -4326,7 +4326,8 @@
       "stack": "통합"
     },
     "needsAttention": "주의가 필요함",
-    "back": "뒤로"
+    "back": "뒤로",
+    "localModels": "로컬 모델"
   },
   "appsPage": {
     "showInSidebar": "사이드바에 {{name}} 표시",
@@ -5301,5 +5302,128 @@
     "installFailed": "업데이트 설치에 실패했습니다",
     "downloadingInline": "새 버전을 백그라운드에서 다운로드하는 중…",
     "downloadedInline": "다운로드 완료"
+  },
+  "localModels": {
+    "title": "로컬 모델",
+    "helpLabel": "Local model help",
+    "helpContent": "Detect models running on this device or remote SSH machines, install recommended coding models with safe context windows, and bind them into your AI coding tools with one click.",
+    "loading": "하드웨어와 로컬 서비스를 스캔하는 중...",
+    "installed": "설치됨",
+    "recommended": "추천",
+    "paretoBadge": "추천",
+    "keepAlive": "앱 종료 후에도 백그라운드 실행 유지",
+    "tabs": {
+      "discover": "모델 탐색",
+      "myModels": "내 모델"
+    },
+    "fit": {
+      "fit": "원활",
+      "tight": "여유 적음",
+      "noFit": "메모리 부족"
+    },
+    "status": {
+      "running": "실행 중",
+      "external": "외부",
+      "stopped": "중지됨",
+      "error": "오류",
+      "autoUpgradeOnBind": "연결 시 자동 최적화"
+    },
+    "engine": {
+      "ollama": "Ollama",
+      "mlx": "MLX",
+      "llama_cpp": "llama.cpp",
+      "lm_studio": "LM Studio",
+      "vllm": "vLLM",
+      "sglang": "SGLang"
+    },
+    "actions": {
+      "refresh": "새로고침",
+      "install": "설치",
+      "manage": "관리",
+      "useModel": "도구에 연결",
+      "bindTools": "도구 연결",
+      "start": "시작",
+      "stop": "중지",
+      "remove": "제거",
+      "details": "상세 정보"
+    },
+    "myModels": {
+      "title": "내 모델",
+      "empty": "실행 중인 로컬 모델이 없습니다. 모델 탐색 탭에서 추천 모델을 설치해 보세요."
+    },
+    "pareto": {
+      "title": "성능 및 속도 프런티어",
+      "frontierLegend": "추천 프런티어",
+      "candidateLegend": "기타 옵션",
+      "baselineLegend": "Sonnet 4.5",
+      "yAxis": "Coding score",
+      "xAxis": "속도 tok/s",
+      "ariaLabel": "Pareto frontier chart comparing coding score and speed",
+      "scoreValue": "점수 {{score}}"
+    },
+    "discover": {
+      "title": "모델 탐색",
+      "fitsTitle": "호환 모델",
+      "moreButton": "더 많은 모델",
+      "empty": "이 기기의 메모리에 맞는 모델이 없습니다. 기기를 변경하거나 전체 모델을 확인해 보세요.",
+      "moreCount": "전체 {{count}}개 모델",
+      "scoreMetric": "코딩 {{score}}",
+      "speedMetric": "약 {{speed}} tok/s",
+      "memoryMetric": "약 {{gb}} GB"
+    },
+    "install": {
+      "engineLabel": "런타임 선택",
+      "bindAfterInstall": "설치 후 자동 연결",
+      "startDeploy": "설치 시작"
+    },
+    "deploy": {
+      "title": "모델 배포 중",
+      "stagePreparing": "Preparing runtime",
+      "stageDownloading": "Downloading model weights",
+      "stageConfiguring": "Configuring coding context",
+      "stageStarting": "Starting local server",
+      "stageVerifying": "Verifying endpoint",
+      "stageReady": "준비 완료",
+      "stageFailed": "배포 실패",
+      "stageCancelled": "배포 취소됨",
+      "cancel": "취소"
+    },
+    "detail": {
+      "engine": "Runtime",
+      "status": "Status",
+      "diskSize": "Model size",
+      "advanced": "Advanced connection info",
+      "endpoint": "Endpoint URL",
+      "servedName": "Model identifier"
+    },
+    "more": {
+      "title": "All Models",
+      "searchPlaceholder": "Search models...",
+      "filterAll": "All",
+      "filterFitOnly": "Fits my device"
+    },
+    "bind": {
+      "title": "{{name}} 도구 연결",
+      "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
+      "confirm": "연결 적용",
+      "success": "선택한 도구에 로컬 모델을 연결했습니다"
+    },
+    "ssh": {
+      "addButton": "SSH 머신 추가",
+      "remove": "SSH 머신 제거",
+      "dialogTitle": "SSH 머신 추가",
+      "targetLabel": "SSH target",
+      "nameLabel": "Display name (optional)",
+      "namePlaceholder": "Lab GPU server",
+      "probe": "연결 테스트",
+      "save": "저장",
+      "added": "원격 머신이 추가되었습니다"
+    },
+    "remove": {
+      "title": "{{name}} 제거",
+      "message": "This disconnects the model from your tools and removes it from your managed list.",
+      "deleteWeights": "다운로드된 모델 파일도 삭제",
+      "success": "로컬 모델이 제거되었습니다"
+    }
   }
 }

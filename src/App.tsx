@@ -168,6 +168,11 @@ const UsagePage = lazy(() =>
     default: m.UsagePage,
   })),
 );
+const LocalModelsPage = lazy(() =>
+  import("@/components/local-models/LocalModelsPage").then((m) => ({
+    default: m.LocalModelsPage,
+  })),
+);
 const SessionManagerPage = lazy(() =>
   import("@/components/sessions/SessionManagerPage").then((m) => ({
     default: m.SessionManagerPage,
@@ -1838,6 +1843,15 @@ function App() {
               </div>
             </div>
           </>
+        );
+      case "localModels":
+        return (
+          <LocalModelsPage
+            onNavigateToApp={(app) => {
+              setActiveApp(app);
+              setCurrentView("providers");
+            }}
+          />
         );
       case "mcp":
         return (

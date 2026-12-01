@@ -1,5 +1,10 @@
 import { http, HttpResponse } from "msw";
 import type { AppId } from "@/lib/api/types";
+import type {
+  BindToolsRequest,
+  DeployRequest,
+  LocalModelsOverview,
+} from "@/lib/api/localModels";
 import type { Provider, Settings } from "@/types";
 import {
   addProvider,
@@ -626,5 +631,173 @@ export const handlers = [
       unavailable: "not_running",
       error: null,
     }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_get_overview`, () =>
+    success({
+      activeDeviceId: "local",
+      devices: [
+        {
+          deviceId: "local",
+          displayName: "Local Machine",
+          kind: "local",
+          vendor: "apple",
+          osFamily: "macos",
+          matchedSkuId: null,
+          sshTarget: null,
+          reachable: true,
+          errorMessage: null,
+          memoryPoolGb: 16,
+          totalMemoryGb: 16,
+          memoryBandwidthGbps: 150,
+          gpus: [],
+          engines: [],
+        },
+      ],
+      discoverModels: [
+        {
+          modelId: "qwen3-8b",
+          displayName: "Qwen3-8B",
+          family: "qwen3",
+          license: "Apache-2.0",
+          totalParamsB: 8,
+          activeParamsB: 8,
+          codingScore: 64.2,
+          benchmarkName: "LiveCodeBench",
+          nativeMaxTokens: 131072,
+          supports1mContext: false,
+          toolCall: true,
+          reasoning: true,
+          tags: [],
+          fitStatus: "fit",
+          recommendedEngine: "mlx",
+          recommendedRecipeId: "mlx-4bit",
+          safeAutoContextTokens: 65536,
+          estDecodeTokS: 25.8,
+          estVramGbAt64k: 5.0,
+          isPareto: true,
+          isSweetSpot: true,
+          isFeatured: true,
+          hasVerifiedBenchmark: true,
+          isInstalled: false,
+          installedSourceId: null,
+          installOptions: [
+            {
+              recipeId: "mlx-4bit",
+              engine: "mlx",
+              quant: "4-bit",
+              weightGb: 5.0,
+              artifactRepo: "mlx-community/Qwen3-8B-4bit",
+              artifactSource: "huggingface",
+              filePattern: null,
+              engineInstalled: true,
+              recommended: true,
+              fitStatus: "fit",
+              safeContextTokens: 65536,
+              estDecodeTokS: 25.8,
+              kvDtype: "q8",
+            },
+          ],
+        },
+      ],
+      services: [],
+    } satisfies LocalModelsOverview),
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_select_device`, () =>
+    success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_scan_ssh_device`, () =>
+    success({
+      device: {
+        deviceId: "ssh-1",
+        displayName: "Remote GPU",
+        kind: "ssh",
+        vendor: "nvidia",
+        osFamily: "linux",
+        matchedSkuId: null,
+        sshTarget: "user@gpu-server",
+        reachable: true,
+        errorMessage: null,
+        memoryPoolGb: 24,
+        totalMemoryGb: 24,
+        memoryBandwidthGbps: 500,
+        gpus: [],
+        engines: [],
+      },
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_add_ssh_device`, () =>
+    success({
+      deviceId: "ssh-1",
+      displayName: "Remote GPU",
+      kind: "ssh",
+      vendor: "nvidia",
+      osFamily: "linux",
+      matchedSkuId: null,
+      sshTarget: "user@gpu-server",
+      reachable: true,
+      errorMessage: null,
+      memoryPoolGb: 24,
+      totalMemoryGb: 24,
+      memoryBandwidthGbps: 500,
+      gpus: [],
+      engines: [],
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_remove_ssh_device`, () =>
+    success(null),
+  ),
+  http.post(
+    `${TAURI_ENDPOINT}/local_models_start_deploy`,
+    async ({ request }) => {
+      const { request: req } = await withJson<{ request: DeployRequest }>(
+        request,
+      );
+      return success({
+        jobId: "mock-deploy-job",
+        sourceId: `ccs-local:${req?.modelId ?? "model"}`,
+      });
+    },
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_cancel_deploy`, () =>
+    success(true),
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_upgrade_context`, () =>
+    success({
+      oldSourceId: "ccs-local:old",
+      newSourceId: "ccs-local:new",
+      newServedName: "qwen3:8b",
+      effectiveContext: 65536,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_start_service`, () =>
+    success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_stop_service`, () =>
+    success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_remove_service`, () =>
+    success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_set_keep_alive`, () =>
+    success(null),
+  ),
+  http.post(
+    `${TAURI_ENDPOINT}/local_models_bind_tools`,
+    async ({ request }) => {
+      const { request: req } = await withJson<{ request: BindToolsRequest }>(
+        request,
+      );
+      return success({
+        sourceId: req.sourceId,
+        upgradedContext: false,
+        effectiveSourceId: req.sourceId,
+        boundTools: req.targetApps.map((appType) => ({
+          appType,
+          providerId: `local-${appType}`,
+          isCurrent: true,
+        })),
+        warnings: [],
+      });
+    },
   ),
 ];

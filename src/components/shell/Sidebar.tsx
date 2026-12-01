@@ -8,6 +8,7 @@ import {
   ChartColumn,
   ChevronsLeft,
   ChevronsRight,
+  Cpu,
   Database,
   Folder,
   Globe,
@@ -31,6 +32,7 @@ import { useUpdate } from "@/contexts/UpdateContext";
 import { sidebarWidth, useSidebarCollapsed } from "@/hooks/useSidebarCollapsed";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { useSettingsQuery } from "@/lib/query";
+import { useLocalModelsOverviewQuery } from "@/lib/query/localModels";
 import {
   fmtInt,
   formatHitRatePercent,
@@ -219,6 +221,9 @@ function MainDirectory({
   const { t, i18n } = useTranslation();
   const { moneyShort } = useMoneyFormat();
   const { data: settings } = useSettingsQuery();
+  const { data: localOverview } = useLocalModelsOverviewQuery();
+  const localRunningCount =
+    localOverview?.services.filter((s) => s.status === "running").length ?? 0;
   const { hasUpdate } = useUpdate();
   const {
     appStatus,
@@ -273,6 +278,13 @@ function MainDirectory({
     trailingLabel?: string;
     alert?: string;
   }[] = [
+    {
+      page: "localModels",
+      label: t("nav.localModels"),
+      icon: Cpu,
+      trailing:
+        localRunningCount > 0 ? String(localRunningCount) : undefined,
+    },
     { page: "mcp", label: "MCP", icon: Server },
     { page: "skills", label: "Skills", icon: SkillsIcon },
     { page: "prompts", label: t("nav.prompts"), icon: BookOpen },

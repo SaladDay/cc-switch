@@ -1,0 +1,509 @@
+use crate::config::get_app_config_dir;
+use crate::database::Database;
+use crate::error::AppError;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::catalog::match_catalog_model_id_by_served_name;
+use super::domain::{ContextTokens, M1ObservedContext, SourceId, MIN_CODING_CONTEXT_TOKENS};
+use super::types::{
+    ActiveBindingDto, BindableAppId, LocalEngine, LocalServiceDto, ServiceStatus,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedServiceRecord {
+    pub source_id: String,
+    pub device_id: String,
+    pub display_name: String,
+    pub served_name: String,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    pub engine: LocalEngine,
+    pub endpoint_url: String,
+    pub effective_context: u32,
+    pub weight_gb: f64,
+    pub managed: bool,
+    pub keep_alive: bool,
+    #[serde(default)]
+    pub recipe_id: Option<String>,
+}
+
+pub(crate) fn atomic_write_json<T: Serialize + ?Sized>(
+    path: &Path,
+    value: &T,
+) -> Result<(), AppError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+    }
+    let json = serde_json::to_string_pretty(value).map_err(|e| {
+        AppError::Config(format!("failed to serialize JSON for {}: {e}", path.display()))
+    })?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("state.json");
+    let tmp_path = path.with_file_name(format!(
+        "{file_name}.tmp.{}.{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    {
+        use std::io::Write;
+        let mut file =
+            std::fs::File::create(&tmp_path).map_err(|e| AppError::io(&tmp_path, e))?;
+        if let Err(e) = file.write_all(json.as_bytes()).and_then(|_| file.sync_all()) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(AppError::io(&tmp_path, e));
+        }
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(AppError::io(path, e));
+    }
+    Ok(())
+}
+
+fn services_file_path() -> PathBuf {
+    get_app_config_dir().join("local").join("services.json")
+}
+
+pub fn load_persisted_services() -> Vec<PersistedServiceRecord> {
+    let path = services_file_path();
+    match std::fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub fn save_persisted_services(records: &[PersistedServiceRecord]) -> Result<(), AppError> {
+    atomic_write_json(&services_file_path(), records)
+}
+
+pub fn upsert_persisted_service(record: PersistedServiceRecord) -> Result<(), AppError> {
+    let mut records = load_persisted_services();
+    if let Some(slot) = records.iter_mut().find(|r| r.source_id == record.source_id) {
+        *slot = record;
+    } else {
+        records.push(record);
+    }
+    save_persisted_services(&records)
+}
+
+pub fn remove_persisted_service(source_id: &str) -> Result<Option<PersistedServiceRecord>, AppError> {
+    let mut records = load_persisted_services();
+    let idx = records.iter().position(|r| r.source_id == source_id);
+    let removed = idx.map(|i| records.remove(i));
+    save_persisted_services(&records)?;
+    Ok(removed)
+}
+
+pub fn parse_ollama_num_ctx_from_show(json: &serde_json::Value) -> u32 {
+    if let Some(params_str) = json.get("parameters").and_then(|v| v.as_str()) {
+        if let Some(val) = extract_num_ctx_line(params_str) {
+            return val;
+        }
+    }
+    if let Some(modelfile_str) = json.get("modelfile").and_then(|v| v.as_str()) {
+        if let Some(val) = extract_num_ctx_line(modelfile_str) {
+            return val;
+        }
+    }
+    // Ollama silently defaults runtime context to 4096 tokens unless num_ctx is explicitly raised.
+    4096
+}
+
+fn extract_num_ctx_line(text: &str) -> Option<u32> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        for window in tokens.windows(2) {
+            if window[0].eq_ignore_ascii_case("num_ctx") {
+                if let Ok(parsed) = window[1].parse::<u32>() {
+                    if parsed > 0 {
+                        return Some(parsed);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn classify_observed_context(raw_tokens: u32) -> (u32, bool) {
+    let obs = M1ObservedContext::classify(raw_tokens.max(1))
+        .unwrap_or(M1ObservedContext::Adequate(ContextTokens::K64));
+    (obs.tokens(), obs.needs_upgrade())
+}
+
+#[derive(Debug, Clone)]
+pub struct ProbedOllamaModel {
+    pub name: String,
+    pub size: u64,
+    pub effective_context: u32,
+    pub needs_context_upgrade: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct OllamaTagsResponse {
+    #[serde(default)]
+    models: Vec<OllamaTagModel>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OllamaTagModel {
+    name: String,
+    #[serde(default)]
+    size: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct OllamaPsResponse {
+    #[serde(default)]
+    models: Vec<OllamaPsModel>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OllamaPsModel {
+    name: String,
+    #[serde(default)]
+    context_length: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenAiModelsResponse {
+    #[serde(default)]
+    data: Vec<OpenAiModelEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OpenAiModelEntry {
+    pub id: String,
+    #[serde(default)]
+    pub max_model_len: Option<u32>,
+}
+
+pub async fn probe_ollama(
+    client: &reqwest::Client,
+    endpoint_url: &str,
+) -> (Option<String>, Vec<ProbedOllamaModel>) {
+    let base = endpoint_url.trim_end_matches('/');
+    let version = match client.get(format!("{base}/api/version")).send().await {
+        Ok(resp) if resp.status().is_success() => resp
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|v| v.get("version").and_then(|s| s.as_str()).map(str::to_string)),
+        Ok(resp) if !resp.status().is_server_error() => None,
+        _ => return (None, Vec::new()),
+    };
+
+    let Ok(tags_resp) = client.get(format!("{base}/api/tags")).send().await else {
+        return (version, Vec::new());
+    };
+    if !tags_resp.status().is_success() {
+        return (version, Vec::new());
+    }
+    let Ok(tags) = tags_resp.json::<OllamaTagsResponse>().await else {
+        return (version, Vec::new());
+    };
+
+    let ps_map: HashMap<String, Option<u32>> = match client
+        .get(format!("{base}/api/ps"))
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => resp
+            .json::<OllamaPsResponse>()
+            .await
+            .map(|ps| {
+                ps.models
+                    .into_iter()
+                    .map(|m| (m.name, m.context_length))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => HashMap::new(),
+    };
+
+    let mut out = Vec::with_capacity(tags.models.len());
+    for model in tags.models {
+        let mut raw_ctx = 4096_u32;
+        if let Ok(show_resp) = client
+            .post(format!("{base}/api/show"))
+            .json(&serde_json::json!({ "model": model.name }))
+            .send()
+            .await
+        {
+            if show_resp.status().is_success() {
+                if let Ok(show_json) = show_resp.json::<serde_json::Value>().await {
+                    raw_ctx = parse_ollama_num_ctx_from_show(&show_json);
+                }
+            }
+        }
+        if let Some(Some(ps_ctx)) = ps_map.get(&model.name) {
+            if *ps_ctx >= raw_ctx {
+                raw_ctx = *ps_ctx;
+            }
+        }
+        if raw_ctx < MIN_CODING_CONTEXT_TOKENS
+            && (model.name.ends_with("-64k")
+                || model.name.ends_with("-128k")
+                || model.name.ends_with("-256k")
+                || model.name.ends_with("-1m"))
+        {
+            raw_ctx = MIN_CODING_CONTEXT_TOKENS;
+        }
+        let (effective_context, needs_context_upgrade) = classify_observed_context(raw_ctx);
+        out.push(ProbedOllamaModel {
+            name: model.name,
+            size: model.size,
+            effective_context,
+            needs_context_upgrade,
+        });
+    }
+
+    (version, out)
+}
+
+pub async fn probe_openai_compat(
+    client: &reqwest::Client,
+    endpoint_url: &str,
+) -> Option<Vec<OpenAiModelEntry>> {
+    let base = endpoint_url.trim_end_matches('/');
+    let resp = client
+        .get(format!("{base}/v1/models"))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let parsed = resp.json::<OpenAiModelsResponse>().await.ok()?;
+    Some(parsed.data)
+}
+
+pub fn build_no_proxy_client(timeout: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .timeout(timeout)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+pub async fn discover_services(
+    db: &Database,
+    active_device_id: &str,
+) -> Result<Vec<LocalServiceDto>, AppError> {
+    let client = build_no_proxy_client(Duration::from_secs(2));
+    let persisted = load_persisted_services();
+    let persisted_by_source: HashMap<String, PersistedServiceRecord> = persisted
+        .iter()
+        .cloned()
+        .map(|r| (r.source_id.clone(), r))
+        .collect();
+    let persisted_by_url: HashMap<String, PersistedServiceRecord> = persisted
+        .iter()
+        .cloned()
+        .map(|r| (r.endpoint_url.trim_end_matches('/').to_string(), r))
+        .collect();
+
+    let bindings: Vec<crate::database::LocalSourceBindingRow> =
+        db.list_active_local_source_bindings()?;
+    let mut bindings_by_source: HashMap<String, Vec<ActiveBindingDto>> = HashMap::new();
+    for row in bindings {
+        let Some(app_type) = BindableAppId::from_app_str(&row.app_type) else {
+            continue;
+        };
+        let active = match app_type {
+            BindableAppId::Opencode => row.live_config_managed.unwrap_or(true),
+            BindableAppId::Claude | BindableAppId::Codex | BindableAppId::Gemini => row.is_current,
+        };
+        if active {
+            bindings_by_source
+                .entry(row.source_id)
+                .or_default()
+                .push(ActiveBindingDto {
+                    app_type,
+                    provider_id: row.provider_id,
+                    is_current: row.is_current,
+                });
+        }
+    }
+
+    let ollama_url = "http://127.0.0.1:11434";
+    let (
+        (ollama_ver, ollama_models),
+        lmstudio_models,
+        llamacpp_models,
+        mlx_vllm_models,
+        sglang_models,
+    ) = tokio::join!(
+        probe_ollama(&client, ollama_url),
+        probe_openai_compat(&client, "http://127.0.0.1:1234"),
+        probe_openai_compat(&client, "http://127.0.0.1:8080"),
+        probe_openai_compat(&client, "http://127.0.0.1:8000"),
+        probe_openai_compat(&client, "http://127.0.0.1:30000"),
+    );
+
+    let mut services: Vec<LocalServiceDto> = Vec::new();
+    let mut seen_source_ids: HashSet<String> = HashSet::new();
+
+    for model in ollama_models {
+        let source_id = SourceId::from_parts(LocalEngine::Ollama, "local", &model.name)
+            .as_str()
+            .to_string();
+        if !seen_source_ids.insert(source_id.clone()) {
+            continue;
+        }
+        let persisted_rec = persisted_by_source.get(&source_id);
+        let weight_gb = ((model.size as f64) / (1024.0 * 1024.0 * 1024.0) * 10.0).round() / 10.0;
+        let model_id = persisted_rec
+            .and_then(|r| r.model_id.clone())
+            .or_else(|| match_catalog_model_id_by_served_name(&model.name));
+        let bound_tools = bindings_by_source.remove(&source_id).unwrap_or_default();
+
+        services.push(LocalServiceDto {
+            source_id,
+            device_id: active_device_id.to_string(),
+            display_name: persisted_rec
+                .map(|r| r.display_name.clone())
+                .unwrap_or_else(|| model.name.clone()),
+            served_name: model.name,
+            model_id,
+            engine: LocalEngine::Ollama,
+            engine_version: ollama_ver.clone(),
+            status: ServiceStatus::Running,
+            endpoint_url: ollama_url.to_string(),
+            effective_context: model.effective_context,
+            needs_context_upgrade: model.needs_context_upgrade,
+            measured_tok_s: None,
+            weight_gb: if weight_gb > 0.0 {
+                weight_gb
+            } else {
+                persisted_rec.map(|r| r.weight_gb).unwrap_or(0.0)
+            },
+            managed: persisted_rec.map(|r| r.managed).unwrap_or(false),
+            keep_alive: persisted_rec.map(|r| r.keep_alive).unwrap_or(true),
+            removable: true,
+            supports_anthropic: LocalEngine::Ollama.supports_anthropic(),
+            bound_tools,
+        });
+    }
+
+    let openai_endpoints = [
+        (LocalEngine::LmStudio, "http://127.0.0.1:1234", lmstudio_models),
+        (LocalEngine::LlamaCpp, "http://127.0.0.1:8080", llamacpp_models),
+        (LocalEngine::Mlx, "http://127.0.0.1:8000", mlx_vllm_models),
+        (LocalEngine::Sglang, "http://127.0.0.1:30000", sglang_models),
+    ];
+
+    for (default_engine, url, entries_opt) in openai_endpoints {
+        let Some(entries) = entries_opt else {
+            continue;
+        };
+        let matched_rec = persisted_by_url.get(url);
+        let engine = matched_rec.map(|r| r.engine).unwrap_or(default_engine);
+        for entry in entries {
+            let source_id = matched_rec
+                .map(|r| r.source_id.clone())
+                .unwrap_or_else(|| {
+                    SourceId::from_parts(engine, "local", &entry.id)
+                        .as_str()
+                        .to_string()
+                });
+            if !seen_source_ids.insert(source_id.clone()) {
+                continue;
+            }
+            let raw_ctx = entry
+                .max_model_len
+                .or_else(|| matched_rec.map(|r| r.effective_context))
+                .unwrap_or(MIN_CODING_CONTEXT_TOKENS);
+            let (effective_context, needs_context_upgrade) = classify_observed_context(raw_ctx);
+            let model_id = matched_rec
+                .and_then(|r| r.model_id.clone())
+                .or_else(|| match_catalog_model_id_by_served_name(&entry.id));
+            let bound_tools = bindings_by_source.remove(&source_id).unwrap_or_default();
+
+            services.push(LocalServiceDto {
+                source_id,
+                device_id: matched_rec
+                    .map(|r| r.device_id.clone())
+                    .unwrap_or_else(|| active_device_id.to_string()),
+                display_name: matched_rec
+                    .map(|r| r.display_name.clone())
+                    .unwrap_or_else(|| entry.id.clone()),
+                served_name: entry.id,
+                model_id,
+                engine,
+                engine_version: None,
+                status: ServiceStatus::Running,
+                endpoint_url: url.to_string(),
+                effective_context,
+                needs_context_upgrade,
+                measured_tok_s: None,
+                weight_gb: matched_rec.map(|r| r.weight_gb).unwrap_or(0.0),
+                managed: matched_rec.map(|r| r.managed).unwrap_or(false),
+                keep_alive: matched_rec.map(|r| r.keep_alive).unwrap_or(false),
+                removable: matched_rec.is_some(),
+                supports_anthropic: engine.supports_anthropic(),
+                bound_tools,
+            });
+        }
+    }
+
+    for rec in persisted {
+        if seen_source_ids.contains(&rec.source_id) {
+            continue;
+        }
+        let clean_url = rec.endpoint_url.trim_end_matches('/').to_string();
+        let probe = probe_openai_compat(&client, &clean_url).await;
+        let is_running = probe.is_some();
+        seen_source_ids.insert(rec.source_id.clone());
+        let bound_tools = bindings_by_source.remove(&rec.source_id).unwrap_or_default();
+        let (effective_context, needs_context_upgrade) =
+            classify_observed_context(rec.effective_context);
+
+        services.push(LocalServiceDto {
+            source_id: rec.source_id,
+            device_id: rec.device_id,
+            display_name: rec.display_name,
+            served_name: rec.served_name,
+            model_id: rec.model_id,
+            engine: rec.engine,
+            engine_version: None,
+            status: if is_running {
+                ServiceStatus::Running
+            } else {
+                ServiceStatus::Stopped
+            },
+            endpoint_url: clean_url,
+            effective_context,
+            needs_context_upgrade,
+            measured_tok_s: None,
+            weight_gb: rec.weight_gb,
+            managed: rec.managed,
+            keep_alive: rec.keep_alive,
+            removable: rec.managed,
+            supports_anthropic: rec.engine.supports_anthropic(),
+            bound_tools,
+        });
+    }
+
+    services.sort_by(|a, b| {
+        let status_rank = |s: ServiceStatus| match s {
+            ServiceStatus::Running => 0,
+            ServiceStatus::External => 1,
+            ServiceStatus::Stopped => 2,
+            ServiceStatus::Error => 3,
+        };
+        status_rank(a.status)
+            .cmp(&status_rank(b.status))
+            .then_with(|| b.bound_tools.len().cmp(&a.bound_tools.len()))
+            .then_with(|| a.display_name.cmp(&b.display_name))
+    });
+
+    Ok(services)
+}

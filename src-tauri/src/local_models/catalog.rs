@@ -1,0 +1,645 @@
+use serde::{Deserialize, Deserializer};
+use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU8;
+use std::sync::LazyLock;
+
+use super::domain::{
+    compute_pareto_frontier_ids, compute_safe_auto_context, estimate_vram, ContextTokens,
+    EngineRuntimeClass, KvArch, KvDtype, GIB_BYTES,
+};
+use super::types::{
+    DeviceNodeDto, DiscoverModelDto, FitStatus, HardwareVendor, LocalEngine, LocalServiceDto,
+    ModelInstallOptionDto,
+};
+
+const CATALOG_JSON: &str = include_str!("../../resources/local_models_catalog.v1.json");
+
+pub static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
+    serde_json::from_str::<Catalog>(CATALOG_JSON)
+        .unwrap_or_else(|e| panic!("failed to parse embedded local_models_catalog.v1.json: {e}"))
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogStatus {
+    Active,
+    #[serde(other)]
+    Inactive,
+}
+
+impl Default for CatalogStatus {
+    fn default() -> Self {
+        Self::Active
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogAttentionType {
+    Mla,
+    SlidingHybrid,
+    LinearHybrid,
+    #[serde(other)]
+    Gqa,
+}
+
+fn deserialize_catalog_fit_level<'de, D>(deserializer: D) -> Result<FitStatus, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    Ok(match raw.trim().to_ascii_lowercase().as_str() {
+        "comfortable" | "fit" => FitStatus::Fit,
+        "tight" => FitStatus::Tight,
+        _ => FitStatus::NoFit,
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Catalog {
+    #[cfg(test)]
+    pub stats: CatalogStats,
+    pub models: HashMap<String, CatalogModel>,
+    pub recipes: HashMap<String, CatalogRecipe>,
+    #[serde(default)]
+    pub benchmarks: Vec<CatalogBenchmark>,
+    #[serde(default)]
+    pub sku_recommendations: HashMap<String, CatalogSkuRecommendation>,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogStats {
+    pub model_count: usize,
+    #[serde(default, rename = "modelsSupporting1MContext")]
+    pub models_supporting_1m_context: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogModel {
+    pub model_id: String,
+    pub display_name: String,
+    pub family: String,
+    pub hf_repo_id: String,
+    pub license: String,
+    pub architecture: CatalogArchitecture,
+    pub context: CatalogContext,
+    pub kv_cache: CatalogKvCache,
+    pub evals: CatalogEvals,
+    pub capabilities: CatalogCapabilities,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub status: CatalogStatus,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogArchitecture {
+    pub total_params_billions: f64,
+    pub active_params_billions: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogContext {
+    pub native_max_tokens: u32,
+    pub extended_max_tokens: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogKvCache {
+    pub attention_type: CatalogAttentionType,
+    pub global_bytes_per_tok_fp16: u64,
+    #[serde(default)]
+    pub local_bytes_per_tok_fp16: u64,
+    #[serde(default)]
+    pub sliding_window_tokens: u32,
+    #[serde(default)]
+    pub fixed_state_bytes: u64,
+    #[serde(default)]
+    pub num_kv_heads: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogEvals {
+    pub coding_score: f64,
+    pub benchmark_name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCapabilities {
+    #[serde(default)]
+    pub tool_call: bool,
+    #[serde(default)]
+    pub reasoning: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogRecipe {
+    pub recipe_id: String,
+    pub model_id: String,
+    pub engine: LocalEngine,
+    pub quant: String,
+    pub weight_bytes_per_param: f64,
+    pub artifact: CatalogArtifact,
+    pub context_policy: CatalogContextPolicy,
+    #[serde(default)]
+    pub status: CatalogStatus,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogArtifact {
+    pub source: String,
+    pub repo: String,
+    pub weight_gb: f64,
+    #[serde(default)]
+    pub file_pattern: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogContextPolicy {
+    pub min_tokens: u32,
+    pub default_auto_cap_tokens: u32,
+    #[serde(default)]
+    pub preferred_kv_dtypes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogBenchmark {
+    pub model_id: String,
+    pub sku_id: String,
+    pub recipe_id: String,
+    pub median_decode_tok_s: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogSkuRecommendation {
+    pub fit_models: Vec<CatalogSkuFitModel>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogSkuFitModel {
+    pub model_id: String,
+    pub recommended_recipe_id: String,
+    #[serde(deserialize_with = "deserialize_catalog_fit_level")]
+    pub fit_level: FitStatus,
+    pub safe_auto_context_tokens: u32,
+    pub total_gb_at_64k: f64,
+    pub est_decode_tok_s: f64,
+    pub has_verified_benchmark: bool,
+}
+
+impl CatalogModel {
+    pub fn max_context_tokens(&self) -> u32 {
+        self.context
+            .extended_max_tokens
+            .unwrap_or(self.context.native_max_tokens)
+            .max(self.context.native_max_tokens)
+    }
+
+    pub fn supports_1m_context(&self) -> bool {
+        self.max_context_tokens() >= 1_000_000
+    }
+
+    pub fn kv_arch(&self) -> KvArch {
+        let g = self.kv_cache.global_bytes_per_tok_fp16;
+        let heads = self.kv_cache.num_kv_heads.max(1);
+        match self.kv_cache.attention_type {
+            CatalogAttentionType::Mla => KvArch::Mla {
+                global_bytes_per_tok_fp16: g,
+            },
+            CatalogAttentionType::SlidingHybrid => KvArch::SlidingHybrid {
+                n_kv_heads: heads,
+                global_bytes_per_tok_fp16: g,
+                local_bytes_per_tok_fp16: self.kv_cache.local_bytes_per_tok_fp16,
+                sliding_window_tokens: self.kv_cache.sliding_window_tokens,
+            },
+            CatalogAttentionType::LinearHybrid => KvArch::LinearHybrid {
+                n_kv_heads: heads,
+                global_bytes_per_tok_fp16: g,
+                fixed_state_bytes: self.kv_cache.fixed_state_bytes,
+            },
+            CatalogAttentionType::Gqa => KvArch::Gqa {
+                n_kv_heads: heads,
+                global_bytes_per_tok_fp16: g,
+            },
+        }
+    }
+}
+
+pub fn find_recipe(model_id: &str, recipe_id: &str) -> Option<&'static CatalogRecipe> {
+    let direct_key = format!("{model_id}/{recipe_id}");
+    CATALOG.recipes.get(&direct_key).or_else(|| {
+        CATALOG
+            .recipes
+            .values()
+            .find(|r| r.model_id == model_id && r.recipe_id == recipe_id)
+    })
+}
+
+pub fn match_catalog_model_id_by_served_name(served_name: &str) -> Option<String> {
+    let normalized = served_name
+        .trim()
+        .to_ascii_lowercase()
+        .trim_end_matches("-64k")
+        .trim_end_matches("-128k")
+        .trim_end_matches("-256k")
+        .trim_end_matches("-1m")
+        .to_string();
+
+    for recipe in CATALOG.recipes.values() {
+        let repo_lower = recipe.artifact.repo.to_ascii_lowercase();
+        let repo_tail = repo_lower.rsplit('/').next().unwrap_or(&repo_lower);
+        if normalized == repo_lower || normalized == repo_tail {
+            return Some(recipe.model_id.clone());
+        }
+    }
+
+    for model in CATALOG.models.values() {
+        let id_lower = model.model_id.to_ascii_lowercase();
+        let display_lower = model.display_name.to_ascii_lowercase();
+        let repo_lower = model.hf_repo_id.to_ascii_lowercase();
+        if normalized.contains(&id_lower)
+            || normalized.contains(&display_lower)
+            || normalized == repo_lower
+        {
+            return Some(model.model_id.clone());
+        }
+    }
+
+    None
+}
+
+const fn engine_compatible_with_device(engine: LocalEngine, vendor: HardwareVendor) -> bool {
+    match vendor {
+        HardwareVendor::Apple => matches!(
+            engine,
+            LocalEngine::Mlx
+                | LocalEngine::Ollama
+                | LocalEngine::LlamaCpp
+                | LocalEngine::LmStudio
+        ),
+        HardwareVendor::Nvidia => matches!(
+            engine,
+            LocalEngine::Vllm
+                | LocalEngine::Sglang
+                | LocalEngine::Ollama
+                | LocalEngine::LlamaCpp
+                | LocalEngine::LmStudio
+        ),
+        HardwareVendor::Cpu => matches!(
+            engine,
+            LocalEngine::Ollama | LocalEngine::LlamaCpp | LocalEngine::LmStudio
+        ),
+    }
+}
+
+const fn engine_priority_rank(engine: LocalEngine) -> u8 {
+    match engine {
+        LocalEngine::Ollama => 0,
+        LocalEngine::Mlx => 1,
+        LocalEngine::LlamaCpp => 2,
+        LocalEngine::Vllm => 3,
+        LocalEngine::Sglang => 4,
+        LocalEngine::LmStudio => 5,
+    }
+}
+
+fn estimate_decode_tok_s(
+    model: &CatalogModel,
+    recipe: &CatalogRecipe,
+    device: &DeviceNodeDto,
+) -> f64 {
+    if let Some(sku_id) = &device.matched_sku_id {
+        if let Some(bench) = CATALOG.benchmarks.iter().find(|b| {
+            b.model_id == model.model_id
+                && &b.sku_id == sku_id
+                && b.recipe_id == recipe.recipe_id
+        }) {
+            return (bench.median_decode_tok_s * 10.0).round() / 10.0;
+        }
+    }
+
+    let active_gb =
+        (model.architecture.active_params_billions * recipe.weight_bytes_per_param).max(0.4);
+    let bw = device.memory_bandwidth_gbps.max(40.0);
+    let efficiency = match recipe.engine {
+        LocalEngine::Mlx => 0.78,
+        LocalEngine::Vllm | LocalEngine::Sglang => 0.74,
+        LocalEngine::LlamaCpp => 0.68,
+        LocalEngine::Ollama => 0.64,
+        LocalEngine::LmStudio => 0.62,
+    };
+    let raw = (bw * efficiency) / active_gb;
+    let clamped = raw.clamp(1.0, 240.0);
+    (clamped * 10.0).round() / 10.0
+}
+
+const fn runtime_class_for(engine: LocalEngine, vendor: HardwareVendor) -> EngineRuntimeClass {
+    match (engine, vendor) {
+        (LocalEngine::Vllm | LocalEngine::Sglang, _) => EngineRuntimeClass::CudaPaged,
+        (_, HardwareVendor::Apple) => EngineRuntimeClass::AppleMetalOrGguf,
+        _ => EngineRuntimeClass::AppleMetalOrGguf,
+    }
+}
+
+pub fn discover_models_for_device(
+    device: &DeviceNodeDto,
+    services: &[LocalServiceDto],
+) -> Vec<DiscoverModelDto> {
+    let budget_bytes = ((device.memory_pool_gb.max(1.0)) * (GIB_BYTES as f64)) as u64;
+    let tp = NonZeroU8::new(device.gpus.len().clamp(1, 8) as u8).unwrap_or(NonZeroU8::MIN);
+    let installed_engines: HashSet<LocalEngine> = device
+        .engines
+        .iter()
+        .filter(|e| e.installed)
+        .map(|e| e.engine)
+        .collect();
+
+    let sku_rec_map: HashMap<&str, &CatalogSkuFitModel> = device
+        .matched_sku_id
+        .as_deref()
+        .and_then(|sku_id| CATALOG.sku_recommendations.get(sku_id))
+        .map(|rec| {
+            rec.fit_models
+                .iter()
+                .map(|m| (m.model_id.as_str(), m))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let installed_by_model: HashMap<&str, &LocalServiceDto> = services
+        .iter()
+        .filter_map(|s| s.model_id.as_deref().map(|mid| (mid, s)))
+        .collect();
+
+    let mut drafts: Vec<DiscoverModelDto> = Vec::new();
+    let mut pareto_inputs: Vec<(String, f64, f64, ())> = Vec::new();
+
+    let mut models: Vec<&CatalogModel> = CATALOG
+        .models
+        .values()
+        .filter(|m| m.status == CatalogStatus::Active)
+        .collect();
+    models.sort_by(|a, b| {
+        b.evals
+            .coding_score
+            .partial_cmp(&a.evals.coding_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.model_id.cmp(&b.model_id))
+    });
+
+    for model in models {
+        let mut recipes: Vec<&CatalogRecipe> = CATALOG
+            .recipes
+            .values()
+            .filter(|r| {
+                r.status == CatalogStatus::Active
+                    && r.model_id == model.model_id
+                    && engine_compatible_with_device(r.engine, device.vendor)
+            })
+            .collect();
+        if recipes.is_empty() {
+            recipes = CATALOG
+                .recipes
+                .values()
+                .filter(|r| r.status == CatalogStatus::Active && r.model_id == model.model_id)
+                .collect();
+        }
+        if recipes.is_empty() {
+            continue;
+        }
+
+        let kv_arch = model.kv_arch();
+        let max_ctx = model.max_context_tokens();
+
+        let mut options: Vec<ModelInstallOptionDto> = recipes
+            .iter()
+            .map(|recipe| {
+                let kv_dtype = recipe
+                    .context_policy
+                    .preferred_kv_dtypes
+                    .first()
+                    .map(|s| KvDtype::from_str_loose(s))
+                    .unwrap_or(KvDtype::Q8);
+                let weight_bytes =
+                    (recipe.artifact.weight_gb * (GIB_BYTES as f64)).round() as u64;
+                let rc = runtime_class_for(recipe.engine, device.vendor);
+                let safe_ctx = compute_safe_auto_context(
+                    weight_bytes,
+                    kv_arch,
+                    kv_dtype,
+                    tp,
+                    rc,
+                    budget_bytes,
+                    max_ctx,
+                    recipe
+                        .context_policy
+                        .default_auto_cap_tokens
+                        .max(ContextTokens::K64.get()),
+                );
+                let est = estimate_vram(
+                    weight_bytes,
+                    kv_arch,
+                    ContextTokens::K64,
+                    kv_dtype,
+                    tp,
+                    rc,
+                    1,
+                    budget_bytes,
+                );
+                let fit_status = if safe_ctx.is_some() {
+                    if est.utilization_pct <= 78.0 {
+                        FitStatus::Fit
+                    } else {
+                        FitStatus::Tight
+                    }
+                } else if est.total_bytes <= budget_bytes {
+                    FitStatus::Tight
+                } else {
+                    FitStatus::NoFit
+                };
+
+                let engine_installed = installed_engines.contains(&recipe.engine);
+                let speed = estimate_decode_tok_s(model, recipe, device);
+
+                ModelInstallOptionDto {
+                    recipe_id: recipe.recipe_id.clone(),
+                    engine: recipe.engine,
+                    quant: recipe.quant.clone(),
+                    weight_gb: recipe.artifact.weight_gb,
+                    artifact_repo: recipe.artifact.repo.clone(),
+                    artifact_source: recipe.artifact.source.clone(),
+                    file_pattern: recipe.artifact.file_pattern.clone(),
+                    engine_installed,
+                    recommended: false,
+                    fit_status,
+                    safe_context_tokens: safe_ctx.map(|c| c.get()).unwrap_or(ContextTokens::K64.get()),
+                    est_decode_tok_s: speed,
+                    kv_dtype: kv_dtype.as_str().to_string(),
+                }
+            })
+            .collect();
+
+        options.sort_by(|a, b| {
+            a.fit_status
+                .sort_rank()
+                .cmp(&b.fit_status.sort_rank())
+                .then_with(|| b.engine_installed.cmp(&a.engine_installed))
+                .then_with(|| {
+                    engine_priority_rank(a.engine).cmp(&engine_priority_rank(b.engine))
+                })
+                .then_with(|| {
+                    b.est_decode_tok_s
+                        .partial_cmp(&a.est_decode_tok_s)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        });
+
+        let sku_rec = sku_rec_map.get(model.model_id.as_str()).copied();
+        if let Some(rec) = sku_rec {
+            if let Some(idx) = options
+                .iter()
+                .position(|o| o.recipe_id == rec.recommended_recipe_id && o.fit_status != FitStatus::NoFit)
+            {
+                let chosen = options.remove(idx);
+                options.insert(0, chosen);
+            }
+        }
+        if let Some(first) = options.first_mut() {
+            first.recommended = true;
+        }
+
+        let best = &options[0];
+        let fit_status = if let Some(rec) = sku_rec {
+            match rec.fit_level {
+                FitStatus::Fit | FitStatus::Tight => rec.fit_level,
+                FitStatus::NoFit => best.fit_status,
+            }
+        } else {
+            best.fit_status
+        };
+
+        let est_decode = sku_rec
+            .map(|r| r.est_decode_tok_s)
+            .unwrap_or(best.est_decode_tok_s);
+        let safe_ctx = sku_rec
+            .map(|r| r.safe_auto_context_tokens)
+            .unwrap_or(best.safe_context_tokens);
+        let est_vram_64k = sku_rec
+            .map(|r| r.total_gb_at_64k)
+            .unwrap_or((best.weight_gb * 1.15 * 100.0).round() / 100.0);
+        let has_verified_benchmark = sku_rec.map(|r| r.has_verified_benchmark).unwrap_or(false);
+
+        if fit_status != FitStatus::NoFit {
+            pareto_inputs.push((
+                model.model_id.clone(),
+                est_decode,
+                model.evals.coding_score,
+                (),
+            ));
+        }
+
+        let installed_svc = installed_by_model.get(model.model_id.as_str()).copied();
+
+        drafts.push(DiscoverModelDto {
+            model_id: model.model_id.clone(),
+            display_name: model.display_name.clone(),
+            family: model.family.clone(),
+            license: model.license.clone(),
+            total_params_b: model.architecture.total_params_billions,
+            active_params_b: model.architecture.active_params_billions,
+            coding_score: model.evals.coding_score,
+            benchmark_name: model.evals.benchmark_name.clone(),
+            native_max_tokens: model.max_context_tokens(),
+            supports_1m_context: model.supports_1m_context(),
+            tool_call: model.capabilities.tool_call,
+            reasoning: model.capabilities.reasoning,
+            tags: model.tags.clone(),
+            fit_status,
+            recommended_engine: best.engine,
+            recommended_recipe_id: best.recipe_id.clone(),
+            safe_auto_context_tokens: safe_ctx,
+            est_decode_tok_s: est_decode,
+            est_vram_gb_at_64k: est_vram_64k,
+            is_pareto: false,
+            is_sweet_spot: false,
+            is_featured: false,
+            has_verified_benchmark,
+            is_installed: installed_svc.is_some(),
+            installed_source_id: installed_svc.map(|s| s.source_id.clone()),
+            install_options: options,
+        });
+    }
+
+    let pareto_ids = compute_pareto_frontier_ids(&pareto_inputs);
+    for item in &mut drafts {
+        let in_pareto = pareto_ids.contains(&item.model_id);
+        item.is_pareto = in_pareto;
+        item.is_featured = in_pareto;
+    }
+
+    let mut frontier_indices: Vec<usize> = drafts
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.is_pareto && d.fit_status != FitStatus::NoFit)
+        .map(|(idx, _)| idx)
+        .collect();
+    frontier_indices.sort_by(|&a, &b| {
+        drafts[b]
+            .coding_score
+            .partial_cmp(&drafts[a].coding_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| drafts[a].model_id.cmp(&drafts[b].model_id))
+    });
+    if !frontier_indices.is_empty() {
+        let sweet_idx = frontier_indices[frontier_indices.len() / 2];
+        drafts[sweet_idx].is_sweet_spot = true;
+    } else if let Some((top_idx, _)) = drafts
+        .iter()
+        .enumerate()
+        .find(|(_, d)| d.fit_status != FitStatus::NoFit)
+    {
+        drafts[top_idx].is_sweet_spot = true;
+    }
+
+    let mut featured_count = drafts.iter().filter(|d| d.is_featured).count();
+    if featured_count < 4 {
+        for item in &mut drafts {
+            if !item.is_featured && item.fit_status != FitStatus::NoFit {
+                item.is_featured = true;
+                featured_count += 1;
+                if featured_count >= 4 {
+                    break;
+                }
+            }
+        }
+    }
+
+    drafts.sort_by(|a, b| {
+        a.fit_status
+            .sort_rank()
+            .cmp(&b.fit_status.sort_rank())
+            .then_with(|| b.is_pareto.cmp(&a.is_pareto))
+            .then_with(|| {
+                b.coding_score
+                    .partial_cmp(&a.coding_score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+
+    drafts
+}

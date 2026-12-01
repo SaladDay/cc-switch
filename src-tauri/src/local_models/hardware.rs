@@ -1,0 +1,510 @@
+use crate::config::get_app_config_dir;
+use crate::error::AppError;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::process::Command;
+
+use super::discovery::atomic_write_json;
+use super::types::{
+    DeviceKind, DeviceNodeDto, EngineAvailabilityDto, GpuDescriptorDto, HardwareVendor,
+    LocalEngine, OsFamily,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedNodesState {
+    #[serde(default = "default_local_device_id")]
+    pub active_device_id: String,
+    #[serde(default)]
+    pub ssh_nodes: Vec<PersistedSshNode>,
+}
+
+fn default_local_device_id() -> String {
+    "local".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedSshNode {
+    pub device_id: String,
+    pub display_name: String,
+    pub target: String,
+    #[serde(default)]
+    pub cached: Option<DeviceNodeDto>,
+}
+
+fn nodes_file_path() -> PathBuf {
+    get_app_config_dir().join("local").join("nodes.json")
+}
+
+pub fn load_nodes_state() -> PersistedNodesState {
+    let path = nodes_file_path();
+    match std::fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+        Err(_) => PersistedNodesState::default(),
+    }
+}
+
+pub fn save_nodes_state(state: &PersistedNodesState) -> Result<(), AppError> {
+    atomic_write_json(&nodes_file_path(), state)
+}
+
+fn run_command_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(program).args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn resolve_binary_path(bin: &str) -> Option<String> {
+    if let Some(found) = run_command_stdout("which", &[bin]) {
+        return Some(found);
+    }
+    for prefix in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+        let candidate = std::path::Path::new(prefix).join(bin);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
+fn detect_tool_binary(
+    engine: LocalEngine,
+    bin: &str,
+    version_arg: &str,
+) -> EngineAvailabilityDto {
+    let path_opt = resolve_binary_path(bin);
+
+    let version = path_opt
+        .as_deref()
+        .and_then(|p| run_command_stdout(p, &[version_arg]))
+        .map(|line| line.lines().next().unwrap_or("").trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    EngineAvailabilityDto {
+        engine,
+        installed: path_opt.is_some(),
+        running: false,
+        version,
+        executable_path: path_opt,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn detect_mlx_engine() -> EngineAvailabilityDto {
+    let cli = detect_tool_binary(LocalEngine::Mlx, "mlx_lm.server", "--help");
+    if cli.installed {
+        return EngineAvailabilityDto {
+            engine: LocalEngine::Mlx,
+            installed: true,
+            running: false,
+            version: None,
+            executable_path: cli.executable_path,
+        };
+    }
+    let py_path = resolve_binary_path("python3");
+    let py_ver = py_path.as_deref().and_then(|py| {
+        run_command_stdout(
+            py,
+            &[
+                "-c",
+                "import importlib.metadata; print(importlib.metadata.version('mlx-lm'))",
+            ],
+        )
+    });
+    EngineAvailabilityDto {
+        engine: LocalEngine::Mlx,
+        installed: py_ver.is_some(),
+        running: false,
+        version: py_ver.clone(),
+        executable_path: if py_ver.is_some() { py_path } else { None },
+    }
+}
+
+pub fn parse_nvidia_smi_csv(raw: &str) -> Vec<GpuDescriptorDto> {
+    let mut gpus = Vec::new();
+    for line in raw.lines() {
+        let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let Ok(index) = parts[0].parse::<u32>() else {
+            continue;
+        };
+        let total_mib = parts[2].parse::<f64>().unwrap_or(0.0);
+        let free_mib = parts[3].parse::<f64>().unwrap_or(0.0);
+        if total_mib <= 0.0 {
+            continue;
+        }
+        gpus.push(GpuDescriptorDto {
+            index,
+            name: parts[1].to_string(),
+            total_vram_gb: (total_mib / 1024.0 * 10.0).round() / 10.0,
+            free_vram_gb: (free_mib / 1024.0 * 10.0).round() / 10.0,
+        });
+    }
+    gpus
+}
+
+#[cfg(target_os = "macos")]
+fn infer_apple_bandwidth_gbps(chip_name: &str, total_gb: f64) -> f64 {
+    let lower = chip_name.to_ascii_lowercase();
+    if lower.contains("ultra") {
+        800.0
+    } else if lower.contains("m4 max") {
+        546.0
+    } else if lower.contains("max") {
+        400.0
+    } else if lower.contains("m4 pro") {
+        273.0
+    } else if lower.contains("m3 pro") {
+        150.0
+    } else if lower.contains("pro") {
+        200.0
+    } else if lower.contains("m4") {
+        120.0
+    } else if total_gb >= 24.0 {
+        120.0
+    } else {
+        100.0
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn infer_apple_sku_id(chip_name: &str, total_gb: f64) -> Option<String> {
+    let lower = chip_name.to_ascii_lowercase();
+    if lower.contains("m2 ultra") && total_gb >= 180.0 {
+        Some("apple-m2-ultra-192g".to_string())
+    } else if lower.contains("m4 max") && total_gb >= 120.0 {
+        Some("apple-m4-max-128g".to_string())
+    } else if lower.contains("m3 pro") && (total_gb - 18.0).abs() <= 4.0 {
+        Some("apple-m3-pro-18g".to_string())
+    } else {
+        None
+    }
+}
+
+fn infer_nvidia_sku_id(gpus: &[GpuDescriptorDto]) -> Option<String> {
+    let first = gpus.first()?;
+    let lower = first.name.to_ascii_lowercase();
+    if lower.contains("5090") {
+        Some("nvidia-rtx-5090-32g".to_string())
+    } else if lower.contains("4090") {
+        Some("nvidia-rtx-4090-24g".to_string())
+    } else if lower.contains("a100") && first.total_vram_gb >= 75.0 {
+        Some("nvidia-a100-80g".to_string())
+    } else {
+        None
+    }
+}
+
+fn infer_nvidia_bandwidth_gbps(gpus: &[GpuDescriptorDto]) -> f64 {
+    let count = gpus.len().max(1) as f64;
+    let first_lower = gpus
+        .first()
+        .map(|g| g.name.to_ascii_lowercase())
+        .unwrap_or_default();
+    let single = if first_lower.contains("5090") {
+        1792.0
+    } else if first_lower.contains("a100") && gpus.first().is_some_and(|g| g.total_vram_gb >= 75.0)
+    {
+        2039.0
+    } else if first_lower.contains("4090") {
+        1008.0
+    } else if first_lower.contains("3090") {
+        936.0
+    } else {
+        600.0
+    };
+    single * count
+}
+
+pub fn probe_local_device() -> DeviceNodeDto {
+    let ollama = detect_tool_binary(LocalEngine::Ollama, "ollama", "--version");
+    let llama_cpp = detect_tool_binary(LocalEngine::LlamaCpp, "llama-server", "--version");
+
+    #[cfg(target_os = "macos")]
+    {
+        let chip = run_command_stdout("sysctl", &["-n", "machdep.cpu.brand_string"])
+            .unwrap_or_else(|| "Apple Silicon".to_string());
+        let bytes: u64 = run_command_stdout("sysctl", &["-n", "hw.memsize"])
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(16 * 1024 * 1024 * 1024);
+        let total_gb = ((bytes as f64) / (1024.0 * 1024.0 * 1024.0) * 10.0).round() / 10.0;
+        let pool_gb = ((total_gb * 0.75) * 10.0).round() / 10.0;
+        let bw = infer_apple_bandwidth_gbps(&chip, total_gb);
+        let matched_sku_id = infer_apple_sku_id(&chip, total_gb);
+        let mlx = detect_mlx_engine();
+
+        return DeviceNodeDto {
+            device_id: "local".to_string(),
+            display_name: format!("{chip} · {:.0} GB", total_gb),
+            kind: DeviceKind::Local,
+            vendor: if chip.to_ascii_lowercase().contains("apple") {
+                HardwareVendor::Apple
+            } else {
+                HardwareVendor::Cpu
+            },
+            os_family: OsFamily::Macos,
+            matched_sku_id,
+            ssh_target: None,
+            reachable: true,
+            error_message: None,
+            memory_pool_gb: pool_gb,
+            total_memory_gb: total_gb,
+            memory_bandwidth_gbps: bw,
+            gpus: vec![GpuDescriptorDto {
+                index: 0,
+                name: format!("{chip} Metal"),
+                total_vram_gb: pool_gb,
+                free_vram_gb: pool_gb,
+            }],
+            engines: vec![ollama, mlx, llama_cpp],
+        };
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let nvidia_out = run_command_stdout(
+            "nvidia-smi",
+            &[
+                "--query-gpu=index,name,memory.total,memory.free",
+                "--format=csv,noheader,nounits",
+            ],
+        );
+        let gpus = nvidia_out
+            .as_deref()
+            .map(parse_nvidia_smi_csv)
+            .unwrap_or_default();
+        let total_vram: f64 = gpus.iter().map(|g| g.total_vram_gb).sum();
+        let vendor = if gpus.is_empty() {
+            HardwareVendor::Cpu
+        } else {
+            HardwareVendor::Nvidia
+        };
+        let matched_sku_id = infer_nvidia_sku_id(&gpus);
+        let bw = if gpus.is_empty() {
+            60.0
+        } else {
+            infer_nvidia_bandwidth_gbps(&gpus)
+        };
+        let os_family = if cfg!(target_os = "windows") {
+            OsFamily::Windows
+        } else {
+            OsFamily::Linux
+        };
+        let display_name = gpus
+            .first()
+            .map(|g| {
+                if gpus.len() > 1 {
+                    format!("{}x {} · {:.0} GB", gpus.len(), g.name, total_vram)
+                } else {
+                    format!("{} · {:.0} GB", g.name, total_vram)
+                }
+            })
+            .unwrap_or_else(|| "Local Machine".to_string());
+
+        DeviceNodeDto {
+            device_id: "local".to_string(),
+            display_name,
+            kind: DeviceKind::Local,
+            vendor,
+            os_family,
+            matched_sku_id,
+            ssh_target: None,
+            reachable: true,
+            error_message: None,
+            memory_pool_gb: total_vram.max(16.0),
+            total_memory_gb: total_vram.max(16.0),
+            memory_bandwidth_gbps: bw,
+            gpus,
+            engines: vec![ollama, llama_cpp],
+        }
+    }
+}
+
+pub fn validate_ssh_target(raw: &str) -> Result<String, AppError> {
+    let target = raw.trim();
+    if target.is_empty()
+        || target.starts_with('-')
+        || target.len() > 128
+        || target.chars().any(|c| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    ';' | '&' | '|' | '$' | '`' | '>' | '<' | '(' | ')' | '\\' | '"' | '\''
+                )
+        })
+    {
+        return Err(AppError::InvalidInput(
+            "Invalid SSH target format; expected host or user@host".to_string(),
+        ));
+    }
+    Ok(target.to_string())
+}
+
+pub fn probe_ssh_device(
+    device_id: &str,
+    target: &str,
+    display_name_override: Option<&str>,
+) -> Result<DeviceNodeDto, AppError> {
+    let clean_target = validate_ssh_target(target)?;
+    let script = "uname -s; echo '---GPU---'; nvidia-smi --query-gpu=index,name,memory.total,memory.free --format=csv,noheader,nounits 2>/dev/null || true; echo '---MEM---'; awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || sysctl -n hw.memsize 2>/dev/null || true; echo '---ENG---'; command -v ollama >/dev/null 2>&1 && echo ollama; command -v vllm >/dev/null 2>&1 && echo vllm; command -v llama-server >/dev/null 2>&1 && echo llama_cpp; true";
+    let output = Command::new("ssh")
+        .args([
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=6",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            &clean_target,
+            script,
+        ])
+        .output()
+        .map_err(|e| AppError::Message(format!("Failed to execute ssh: {e}")))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(AppError::Message(if stderr.is_empty() {
+            format!("SSH connection to {clean_target} failed")
+        } else {
+            stderr
+        }));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut section = "os";
+    let mut os_raw = String::new();
+    let mut gpu_raw = String::new();
+    let mut mem_raw = String::new();
+    let mut eng_raw = String::new();
+
+    for line in stdout.lines() {
+        match line.trim() {
+            "---GPU---" => section = "gpu",
+            "---MEM---" => section = "mem",
+            "---ENG---" => section = "eng",
+            _ => match section {
+                "os" => {
+                    if os_raw.is_empty() {
+                        os_raw.push_str(line.trim());
+                    }
+                }
+                "gpu" => {
+                    gpu_raw.push_str(line);
+                    gpu_raw.push('\n');
+                }
+                "mem" => {
+                    if mem_raw.is_empty() {
+                        mem_raw.push_str(line.trim());
+                    }
+                }
+                "eng" => {
+                    eng_raw.push_str(line.trim());
+                    eng_raw.push('\n');
+                }
+                _ => {}
+            },
+        }
+    }
+
+    let gpus = parse_nvidia_smi_csv(&gpu_raw);
+    let total_vram_gb: f64 = gpus.iter().map(|g| g.total_vram_gb).sum();
+    let sys_mem_gb = mem_raw
+        .parse::<f64>()
+        .map(|v| {
+            if v > 1_000_000_000.0 {
+                v / (1024.0 * 1024.0 * 1024.0)
+            } else {
+                v / (1024.0 * 1024.0)
+            }
+        })
+        .unwrap_or(16.0);
+    let total_memory_gb = ((total_vram_gb.max(sys_mem_gb)) * 10.0).round() / 10.0;
+    let pool_gb = if total_vram_gb > 0.0 {
+        (total_vram_gb * 10.0).round() / 10.0
+    } else {
+        (sys_mem_gb * 0.75 * 10.0).round() / 10.0
+    };
+    let vendor = if !gpus.is_empty() {
+        HardwareVendor::Nvidia
+    } else if os_raw.eq_ignore_ascii_case("Darwin") {
+        HardwareVendor::Apple
+    } else {
+        HardwareVendor::Cpu
+    };
+    let os_family = if os_raw.eq_ignore_ascii_case("Darwin") {
+        OsFamily::Macos
+    } else {
+        OsFamily::Linux
+    };
+    let matched_sku_id = infer_nvidia_sku_id(&gpus);
+    let bw = if !gpus.is_empty() {
+        infer_nvidia_bandwidth_gbps(&gpus)
+    } else {
+        80.0
+    };
+
+    let installed_set: std::collections::HashSet<LocalEngine> = eng_raw
+        .lines()
+        .filter_map(LocalEngine::from_str_opt)
+        .collect();
+    let engines = [
+        LocalEngine::Ollama,
+        LocalEngine::Vllm,
+        LocalEngine::LlamaCpp,
+    ]
+    .into_iter()
+    .map(|engine| EngineAvailabilityDto {
+        engine,
+        installed: installed_set.contains(&engine),
+        running: false,
+        version: None,
+        executable_path: None,
+    })
+    .collect();
+
+    let fallback_label = if let Some(first) = gpus.first() {
+        if gpus.len() > 1 {
+            format!(
+                "{clean_target} ({}x {} · {:.0} GB)",
+                gpus.len(),
+                first.name,
+                total_vram_gb
+            )
+        } else {
+            format!("{clean_target} ({} · {:.0} GB)", first.name, total_vram_gb)
+        }
+    } else {
+        format!("{clean_target} ({pool_gb:.0} GB)")
+    };
+
+    Ok(DeviceNodeDto {
+        device_id: device_id.to_string(),
+        display_name: display_name_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(fallback_label),
+        kind: DeviceKind::Ssh,
+        vendor,
+        os_family,
+        matched_sku_id,
+        ssh_target: Some(clean_target),
+        reachable: true,
+        error_message: None,
+        memory_pool_gb: pool_gb,
+        total_memory_gb,
+        memory_bandwidth_gbps: bw,
+        gpus,
+        engines,
+    })
+}

@@ -1,0 +1,3920 @@
+{
+  "schemaVersion": "ccs-registry.catalog/v1",
+  "generatedAt": "2026-12-02T01:45:00Z",
+  "stats": {
+    "modelCount": 15,
+    "hardwareCount": 6,
+    "recipeCount": 30,
+    "submissionCount": 28,
+    "benchmarkCount": 10,
+    "verifiedQuorumCount": 9,
+    "modelsSupporting1MContext": 4
+  },
+  "models": {
+    "deepseek-r1-0528": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "deepseek-r1-0528",
+      "displayName": "DeepSeek-R1-0528",
+      "family": "deepseek-r1",
+      "hfRepoId": "deepseek-ai/DeepSeek-R1-0528",
+      "license": "MIT",
+      "releaseDate": "2025-05-28",
+      "architecture": {
+        "type": "moe",
+        "totalParamsBillions": 671,
+        "activeParamsBillions": 37,
+        "numLayers": 61,
+        "numKvHeads": 1,
+        "headDim": 576
+      },
+      "context": {
+        "nativeMaxTokens": 163840,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "mla",
+        "globalBytesPerTokFp16": 70272,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 1
+      },
+      "evals": {
+        "codingScore": 83.2,
+        "benchmarkName": "SWE-bench-Verified",
+        "benchmarkVersion": "2025-05",
+        "sourceUrl": "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": true
+      },
+      "tags": [
+        "mla",
+        "flagship",
+        "moe"
+      ],
+      "status": "active"
+    },
+    "deepseek-r1-70b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "deepseek-r1-70b",
+      "displayName": "DeepSeek-R1-70B",
+      "family": "deepseek-r1-distill",
+      "hfRepoId": "deepseek-ai/DeepSeek-R1-Distill-Llama-70B",
+      "license": "MIT",
+      "releaseDate": "2025-01-20",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 70.6,
+        "activeParamsBillions": 70.6,
+        "numLayers": 80,
+        "numKvHeads": 8,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 131072,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 327680,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 8
+      },
+      "evals": {
+        "codingScore": 80.4,
+        "benchmarkName": "LiveCodeBench-Eq",
+        "benchmarkVersion": "2025-01",
+        "sourceUrl": "https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Llama-70B"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": true
+      },
+      "tags": [
+        "reasoning",
+        "workstation"
+      ],
+      "status": "active"
+    },
+    "devstral-small-24b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "devstral-small-24b",
+      "displayName": "Devstral-Small-24B",
+      "family": "devstral",
+      "hfRepoId": "mistralai/Devstral-Small-2505",
+      "license": "Apache-2.0",
+      "releaseDate": "2025-05-21",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 23.6,
+        "activeParamsBillions": 23.6,
+        "numLayers": 40,
+        "numKvHeads": 8,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 131072,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 163840,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 8
+      },
+      "evals": {
+        "codingScore": 73.6,
+        "benchmarkName": "SWE-bench-Verified",
+        "benchmarkVersion": "2025-05",
+        "sourceUrl": "https://mistral.ai/news/devstral"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": false
+      },
+      "tags": [
+        "agentic",
+        "coding"
+      ],
+      "status": "active"
+    },
+    "gemma-3-12b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "gemma-3-12b",
+      "displayName": "Gemma-3-12B",
+      "family": "gemma3",
+      "hfRepoId": "google/gemma-3-12b-it",
+      "license": "Gemma",
+      "releaseDate": "2025-03-12",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 12.2,
+        "activeParamsBillions": 12.2,
+        "numLayers": 48,
+        "numKvHeads": 8,
+        "headDim": 256
+      },
+      "context": {
+        "nativeMaxTokens": 131072,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "sliding_hybrid",
+        "globalBytesPerTokFp16": 65536,
+        "localBytesPerTokFp16": 327680,
+        "slidingWindowTokens": 1024,
+        "fixedStateBytes": 0,
+        "numKvHeads": 8
+      },
+      "evals": {
+        "codingScore": 68.5,
+        "benchmarkName": "LiveCodeBench-Eq",
+        "benchmarkVersion": "2025-03",
+        "sourceUrl": "https://huggingface.co/google/gemma-3-12b-it"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": false
+      },
+      "tags": [
+        "sliding_hybrid",
+        "balanced"
+      ],
+      "status": "active"
+    },
+    "glm-4-32b-coder": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "glm-4-32b-coder",
+      "displayName": "GLM-4-32B-Coder",
+      "family": "glm4",
+      "hfRepoId": "THUDM/GLM-4-32B-0414",
+      "license": "MIT",
+      "releaseDate": "2025-04-14",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 32,
+        "activeParamsBillions": 32,
+        "numLayers": 61,
+        "numKvHeads": 2,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 131072,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 62464,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 2
+      },
+      "evals": {
+        "codingScore": 74.1,
+        "benchmarkName": "LiveCodeBench-Eq",
+        "benchmarkVersion": "2025-04",
+        "sourceUrl": "https://huggingface.co/THUDM/GLM-4-32B-0414"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": false
+      },
+      "tags": [
+        "coding",
+        "low-kv"
+      ],
+      "status": "active"
+    },
+    "llama-3-1-8b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "llama-3-1-8b",
+      "displayName": "Llama-3.1-8B",
+      "family": "llama3",
+      "hfRepoId": "meta-llama/Llama-3.1-8B-Instruct",
+      "license": "Llama-3.1",
+      "releaseDate": "2024-07-23",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 8,
+        "activeParamsBillions": 8,
+        "numLayers": 32,
+        "numKvHeads": 8,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 131072,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 131072,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 8
+      },
+      "evals": {
+        "codingScore": 56.8,
+        "benchmarkName": "HumanEval-Plus-Eq",
+        "benchmarkVersion": "2024-08",
+        "sourceUrl": "https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": false
+      },
+      "tags": [
+        "general",
+        "laptop"
+      ],
+      "status": "active"
+    },
+    "llama-4-scout-17b-16e": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "llama-4-scout-17b-16e",
+      "displayName": "Llama-4-Scout-17B-16E",
+      "family": "llama4",
+      "hfRepoId": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+      "license": "Llama-4",
+      "releaseDate": "2025-04-05",
+      "architecture": {
+        "type": "moe",
+        "totalParamsBillions": 109,
+        "activeParamsBillions": 17,
+        "numLayers": 48,
+        "numKvHeads": 8,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 10485760,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "sliding_hybrid",
+        "globalBytesPerTokFp16": 49152,
+        "localBytesPerTokFp16": 147456,
+        "slidingWindowTokens": 8192,
+        "fixedStateBytes": 0,
+        "numKvHeads": 8
+      },
+      "evals": {
+        "codingScore": 74.5,
+        "benchmarkName": "LiveCodeBench-Eq",
+        "benchmarkVersion": "2025-04",
+        "sourceUrl": "https://ai.meta.com/blog/llama-4-multimodal-intelligence/"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": false
+      },
+      "tags": [
+        "sliding_hybrid",
+        "moe",
+        "10m-context",
+        "1m-context"
+      ],
+      "status": "active"
+    },
+    "qwen25-coder-32b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "qwen25-coder-32b",
+      "displayName": "Qwen2.5-Coder-32B",
+      "family": "qwen2.5-coder",
+      "hfRepoId": "Qwen/Qwen2.5-Coder-32B-Instruct",
+      "license": "Apache-2.0",
+      "releaseDate": "2024-11-12",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 32.5,
+        "activeParamsBillions": 32.5,
+        "numLayers": 64,
+        "numKvHeads": 8,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 131072,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 262144,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 8
+      },
+      "evals": {
+        "codingScore": 74.8,
+        "benchmarkName": "Aider-Polyglot-Eq",
+        "benchmarkVersion": "2024-11",
+        "sourceUrl": "https://qwenlm.github.io/blog/qwen2.5-coder-family/"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": false
+      },
+      "tags": [
+        "coder",
+        "dense"
+      ],
+      "status": "active"
+    },
+    "qwen25-coder-7b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "qwen25-coder-7b",
+      "displayName": "Qwen2.5-Coder-7B",
+      "family": "qwen2.5-coder",
+      "hfRepoId": "Qwen/Qwen2.5-Coder-7B-Instruct",
+      "license": "Apache-2.0",
+      "releaseDate": "2024-11-12",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 7.6,
+        "activeParamsBillions": 7.6,
+        "numLayers": 28,
+        "numKvHeads": 4,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 131072,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 57344,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 4
+      },
+      "evals": {
+        "codingScore": 61.5,
+        "benchmarkName": "Aider-Polyglot-Eq",
+        "benchmarkVersion": "2024-11",
+        "sourceUrl": "https://qwenlm.github.io/blog/qwen2.5-coder-family/"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": false
+      },
+      "tags": [
+        "coder",
+        "laptop"
+      ],
+      "status": "active"
+    },
+    "qwen3-14b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "qwen3-14b",
+      "displayName": "Qwen3-14B",
+      "family": "qwen3",
+      "hfRepoId": "Qwen/Qwen3-14B",
+      "license": "Apache-2.0",
+      "releaseDate": "2025-04-29",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 14.8,
+        "activeParamsBillions": 14.8,
+        "numLayers": 40,
+        "numKvHeads": 8,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 131072,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 163840,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 8
+      },
+      "evals": {
+        "codingScore": 71.2,
+        "benchmarkName": "SWE-bench-Verified-Eq",
+        "benchmarkVersion": "2025-05",
+        "sourceUrl": "https://qwenlm.github.io/blog/qwen3/"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": true
+      },
+      "tags": [
+        "coding",
+        "reasoning"
+      ],
+      "status": "active"
+    },
+    "qwen3-235b-a22b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "qwen3-235b-a22b",
+      "displayName": "Qwen3-235B-A22B",
+      "family": "qwen3",
+      "hfRepoId": "Qwen/Qwen3-235B-A22B",
+      "license": "Apache-2.0",
+      "releaseDate": "2025-04-29",
+      "architecture": {
+        "type": "moe",
+        "totalParamsBillions": 235,
+        "activeParamsBillions": 22,
+        "numLayers": 94,
+        "numKvHeads": 4,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 262144,
+        "extendedMaxTokens": 1048576,
+        "extensionMethod": "yarn",
+        "ropeScaling": {
+          "ropeType": "yarn",
+          "factor": 4,
+          "originalMaxPositionEmbeddings": 262144
+        }
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 192512,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 4
+      },
+      "evals": {
+        "codingScore": 81.9,
+        "benchmarkName": "SWE-bench-Verified",
+        "benchmarkVersion": "2025-05",
+        "sourceUrl": "https://qwenlm.github.io/blog/qwen3/"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": true
+      },
+      "tags": [
+        "flagship",
+        "moe",
+        "1m-context"
+      ],
+      "status": "active"
+    },
+    "qwen3-4b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "qwen3-4b",
+      "displayName": "Qwen3-4B",
+      "family": "qwen3",
+      "hfRepoId": "Qwen/Qwen3-4B",
+      "license": "Apache-2.0",
+      "releaseDate": "2025-04-29",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 4,
+        "activeParamsBillions": 4,
+        "numLayers": 36,
+        "numKvHeads": 8,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 131072,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 147456,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 8
+      },
+      "evals": {
+        "codingScore": 54,
+        "benchmarkName": "LiveCodeBench-Coding-Eq",
+        "benchmarkVersion": "2025-05",
+        "sourceUrl": "https://qwenlm.github.io/blog/qwen3/"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": true
+      },
+      "tags": [
+        "lightweight",
+        "laptop"
+      ],
+      "status": "active"
+    },
+    "qwen3-5-35b-a3b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "qwen3-5-35b-a3b",
+      "status": "active",
+      "displayName": "Qwen3.5-35B-A3B",
+      "family": "qwen3.5",
+      "hfRepoId": "Qwen/Qwen3.5-35B-A3B",
+      "license": "Apache-2.0",
+      "releaseDate": "2026-02-24",
+      "architecture": {
+        "type": "moe",
+        "totalParamsBillions": 35,
+        "activeParamsBillions": 3,
+        "numLayers": 40,
+        "numKvHeads": 2,
+        "headDim": 256
+      },
+      "context": {
+        "nativeMaxTokens": 262144,
+        "extendedMaxTokens": 1048576,
+        "extensionMethod": "yarn",
+        "ropeScaling": {
+          "ropeType": "yarn",
+          "factor": 4,
+          "originalMaxPositionEmbeddings": 262144
+        }
+      },
+      "kvCache": {
+        "attentionType": "linear_hybrid",
+        "numKvHeads": 2,
+        "globalBytesPerTokFp16": 20480,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 64389120
+      },
+      "evals": {
+        "codingScore": 77.6,
+        "benchmarkName": "SWE-bench-Verified",
+        "benchmarkVersion": "2026-02",
+        "sourceUrl": "https://qwenlm.github.io/"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": true
+      },
+      "tags": [
+        "linear_hybrid",
+        "deltanet",
+        "1m-context"
+      ]
+    },
+    "qwen3-8b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "qwen3-8b",
+      "displayName": "Qwen3-8B",
+      "family": "qwen3",
+      "hfRepoId": "Qwen/Qwen3-8B",
+      "license": "Apache-2.0",
+      "releaseDate": "2025-04-29",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 8.2,
+        "activeParamsBillions": 8.2,
+        "numLayers": 36,
+        "numKvHeads": 8,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 131072,
+        "extendedMaxTokens": null,
+        "extensionMethod": "none"
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 147456,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 8
+      },
+      "evals": {
+        "codingScore": 64.2,
+        "benchmarkName": "SWE-bench-Verified-Eq",
+        "benchmarkVersion": "2025-05",
+        "sourceUrl": "https://qwenlm.github.io/blog/qwen3/"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": true
+      },
+      "tags": [
+        "balanced",
+        "laptop",
+        "recommended"
+      ],
+      "status": "active"
+    },
+    "qwen3-coder-30b-a3b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "qwen3-coder-30b-a3b",
+      "displayName": "Qwen3-Coder-30B-A3B",
+      "family": "qwen3-coder",
+      "hfRepoId": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+      "license": "Apache-2.0",
+      "releaseDate": "2025-07-31",
+      "architecture": {
+        "type": "moe",
+        "totalParamsBillions": 30.5,
+        "activeParamsBillions": 3.3,
+        "numLayers": 48,
+        "numKvHeads": 4,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 262144,
+        "extendedMaxTokens": 1048576,
+        "extensionMethod": "yarn",
+        "ropeScaling": {
+          "ropeType": "yarn",
+          "factor": 4,
+          "originalMaxPositionEmbeddings": 262144
+        }
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 98304,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 4
+      },
+      "evals": {
+        "codingScore": 76.2,
+        "benchmarkName": "SWE-bench-Verified",
+        "benchmarkVersion": "2025-08",
+        "sourceUrl": "https://qwenlm.github.io/blog/qwen3-coder/"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": false
+      },
+      "tags": [
+        "moe",
+        "coder",
+        "1m-context",
+        "recommended"
+      ],
+      "status": "active"
+    }
+  },
+  "hardware": {
+    "apple-m2-ultra-192g": {
+      "schemaVersion": "ccs-registry.hardware/v1",
+      "skuId": "apple-m2-ultra-192g",
+      "status": "active",
+      "displayName": "Apple Mac Studio M2 Ultra 192GB",
+      "vendor": "apple",
+      "formFactor": "desktop_workstation",
+      "arch": "apple_m2_ultra",
+      "interconnect": "unified_soc",
+      "memoryPoolGb": 144,
+      "totalMemoryGb": 192,
+      "memoryBandwidthGbps": 800,
+      "rooflineMargin": 1.08,
+      "tdpWatts": 100,
+      "supportedEngines": [
+        "mlx",
+        "llama_cpp",
+        "ollama",
+        "lm_studio"
+      ],
+      "supportedKvDtypesByEngine": {
+        "mlx": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "llama_cpp": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "ollama": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "lm_studio": [
+          "fp16",
+          "q8",
+          "q4"
+        ]
+      },
+      "pricing": {
+        "msrpUsd": 5500,
+        "usedStreetUsd": 4200,
+        "updatedAt": "2026-12-01"
+      }
+    },
+    "apple-m3-pro-18g": {
+      "schemaVersion": "ccs-registry.hardware/v1",
+      "skuId": "apple-m3-pro-18g",
+      "status": "active",
+      "displayName": "Apple M3 Pro 18GB",
+      "vendor": "apple",
+      "formFactor": "laptop",
+      "arch": "apple_m3",
+      "interconnect": "unified_soc",
+      "memoryPoolGb": 14.3,
+      "totalMemoryGb": 18,
+      "memoryBandwidthGbps": 150,
+      "rooflineMargin": 1.08,
+      "tdpWatts": 35,
+      "supportedEngines": [
+        "mlx",
+        "llama_cpp",
+        "ollama",
+        "lm_studio"
+      ],
+      "supportedKvDtypesByEngine": {
+        "mlx": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "llama_cpp": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "ollama": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "lm_studio": [
+          "fp16",
+          "q8",
+          "q4"
+        ]
+      },
+      "pricing": {
+        "msrpUsd": 1999,
+        "usedStreetUsd": 1550,
+        "updatedAt": "2026-12-01"
+      }
+    },
+    "nvidia-a100-sxm4-80g": {
+      "schemaVersion": "ccs-registry.hardware/v1",
+      "skuId": "nvidia-a100-sxm4-80g",
+      "status": "active",
+      "displayName": "NVIDIA A100 SXM4 80GB",
+      "vendor": "nvidia",
+      "formFactor": "datacenter_gpu",
+      "arch": "sm_80",
+      "interconnect": "nvlink",
+      "memoryPoolGb": 80,
+      "totalMemoryGb": 80,
+      "memoryBandwidthGbps": 2039,
+      "rooflineMargin": 1.08,
+      "tdpWatts": 300,
+      "supportedEngines": [
+        "sglang",
+        "vllm",
+        "llama_cpp",
+        "ollama"
+      ],
+      "supportedKvDtypesByEngine": {
+        "sglang": [
+          "fp16",
+          "bf16"
+        ],
+        "vllm": [
+          "fp16",
+          "bf16"
+        ],
+        "llama_cpp": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "ollama": [
+          "fp16",
+          "q8",
+          "q4"
+        ]
+      },
+      "pricing": {
+        "msrpUsd": 15000,
+        "usedStreetUsd": 8500,
+        "updatedAt": "2026-12-01"
+      }
+    },
+    "nvidia-rtx-3090-24g": {
+      "schemaVersion": "ccs-registry.hardware/v1",
+      "skuId": "nvidia-rtx-3090-24g",
+      "status": "active",
+      "displayName": "NVIDIA RTX 3090 24GB",
+      "vendor": "nvidia",
+      "formFactor": "discrete_gpu",
+      "arch": "sm_86",
+      "interconnect": "pcie_gen4",
+      "memoryPoolGb": 24,
+      "totalMemoryGb": 24,
+      "memoryBandwidthGbps": 936,
+      "rooflineMargin": 1.08,
+      "tdpWatts": 350,
+      "supportedEngines": [
+        "llama_cpp",
+        "vllm",
+        "sglang",
+        "ollama"
+      ],
+      "supportedKvDtypesByEngine": {
+        "llama_cpp": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "ollama": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "vllm": [
+          "fp16",
+          "bf16"
+        ],
+        "sglang": [
+          "fp16",
+          "bf16"
+        ]
+      },
+      "pricing": {
+        "msrpUsd": 1499,
+        "usedStreetUsd": 750,
+        "updatedAt": "2026-12-01"
+      }
+    },
+    "nvidia-rtx-4090-24g": {
+      "schemaVersion": "ccs-registry.hardware/v1",
+      "skuId": "nvidia-rtx-4090-24g",
+      "status": "active",
+      "displayName": "NVIDIA RTX 4090 24GB",
+      "vendor": "nvidia",
+      "formFactor": "discrete_gpu",
+      "arch": "sm_89",
+      "interconnect": "pcie_gen4",
+      "memoryPoolGb": 24,
+      "totalMemoryGb": 24,
+      "memoryBandwidthGbps": 1008,
+      "rooflineMargin": 1.08,
+      "tdpWatts": 350,
+      "supportedEngines": [
+        "vllm",
+        "sglang",
+        "llama_cpp",
+        "ollama"
+      ],
+      "supportedKvDtypesByEngine": {
+        "vllm": [
+          "fp16",
+          "bf16",
+          "fp8"
+        ],
+        "sglang": [
+          "fp16",
+          "bf16",
+          "fp8"
+        ],
+        "llama_cpp": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "ollama": [
+          "fp16",
+          "q8",
+          "q4"
+        ]
+      },
+      "pricing": {
+        "msrpUsd": 1699,
+        "usedStreetUsd": 1450,
+        "updatedAt": "2026-12-01"
+      }
+    },
+    "nvidia-rtx-5090-32g": {
+      "schemaVersion": "ccs-registry.hardware/v1",
+      "skuId": "nvidia-rtx-5090-32g",
+      "status": "active",
+      "displayName": "NVIDIA RTX 5090 32GB",
+      "vendor": "nvidia",
+      "formFactor": "discrete_gpu",
+      "arch": "sm_120",
+      "interconnect": "pcie_gen5",
+      "memoryPoolGb": 32,
+      "totalMemoryGb": 32,
+      "memoryBandwidthGbps": 1792,
+      "rooflineMargin": 1.08,
+      "tdpWatts": 450,
+      "supportedEngines": [
+        "vllm",
+        "sglang",
+        "llama_cpp",
+        "ollama"
+      ],
+      "supportedKvDtypesByEngine": {
+        "vllm": [
+          "fp16",
+          "bf16",
+          "fp8"
+        ],
+        "sglang": [
+          "fp16",
+          "bf16",
+          "fp8"
+        ],
+        "llama_cpp": [
+          "fp16",
+          "q8",
+          "q4"
+        ],
+        "ollama": [
+          "fp16",
+          "q8",
+          "q4"
+        ]
+      },
+      "pricing": {
+        "msrpUsd": 2399,
+        "usedStreetUsd": 2150,
+        "updatedAt": "2026-12-01"
+      }
+    }
+  },
+  "recipes": {
+    "deepseek-r1-0528/sglang-fp8": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "sglang-fp8",
+      "modelId": "deepseek-r1-0528",
+      "engine": "sglang",
+      "minEngineVersion": "0.5.9",
+      "quant": "FP8",
+      "weightBytesPerParam": 1.05,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "deepseek-ai/DeepSeek-R1-0528",
+        "revision": "main",
+        "weightGb": 675,
+        "format": "safetensors_fp8"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 163840,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "deepseekv3",
+        "reasoningParser": "deepseek-r1",
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          8
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "deepseek-r1-70b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "deepseek-r1-70b",
+      "engine": "mlx",
+      "minEngineVersion": "0.22.1",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/DeepSeek-R1-Distill-Llama-70B-4bit",
+        "revision": "main",
+        "weightGb": 42.5,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "llama3_json",
+        "reasoningParser": "deepseek_r1",
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "deepseek-r1-70b/sglang-fp8": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "sglang-fp8",
+      "modelId": "deepseek-r1-70b",
+      "engine": "sglang",
+      "minEngineVersion": "0.5.9",
+      "quant": "FP8",
+      "weightBytesPerParam": 1.05,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "deepseek-ai/DeepSeek-R1-Distill-Llama-70B",
+        "revision": "main",
+        "weightGb": 74,
+        "format": "safetensors_fp8"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "llama3",
+        "reasoningParser": "deepseek-r1",
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          2,
+          4
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "devstral-small-24b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "devstral-small-24b",
+      "engine": "mlx",
+      "minEngineVersion": "0.24.0",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/Devstral-Small-2505-4bit",
+        "revision": "main",
+        "weightGb": 14.2,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "mistral",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "devstral-small-24b/vllm-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "vllm-4bit",
+      "modelId": "devstral-small-24b",
+      "engine": "vllm",
+      "minEngineVersion": "0.8.2",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mistralai/Devstral-Small-2505",
+        "revision": "main",
+        "weightGb": 14.5,
+        "format": "safetensors_awq"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "mistral",
+        "reasoningParser": null,
+        "extraArgs": [
+          "--enable-auto-tool-choice"
+        ],
+        "supportedTpDegrees": [
+          1,
+          2
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "gemma-3-12b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "gemma-3-12b",
+      "engine": "mlx",
+      "minEngineVersion": "0.24.0",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/gemma-3-12b-it-4bit",
+        "revision": "main",
+        "weightGb": 7.2,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "gemma",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "gemma-3-12b/vllm-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "vllm-4bit",
+      "modelId": "gemma-3-12b",
+      "engine": "vllm",
+      "minEngineVersion": "0.8.2",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "google/gemma-3-12b-it",
+        "revision": "main",
+        "weightGb": 7.4,
+        "format": "safetensors_awq"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "gemma",
+        "reasoningParser": null,
+        "extraArgs": [
+          "--enable-prefix-caching"
+        ],
+        "supportedTpDegrees": [
+          1,
+          2
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "glm-4-32b-coder/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "glm-4-32b-coder",
+      "engine": "mlx",
+      "minEngineVersion": "0.24.0",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/GLM-4-32B-0414-4bit",
+        "revision": "main",
+        "weightGb": 19.2,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "glm4",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "glm-4-32b-coder/sglang-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "sglang-4bit",
+      "modelId": "glm-4-32b-coder",
+      "engine": "sglang",
+      "minEngineVersion": "0.5.9",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "THUDM/GLM-4-32B-0414",
+        "revision": "main",
+        "weightGb": 19.2,
+        "format": "safetensors_awq"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "glm4",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1,
+          2,
+          4
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "llama-3-1-8b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "llama-3-1-8b",
+      "engine": "mlx",
+      "minEngineVersion": "0.22.1",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/Meta-Llama-3.1-8B-Instruct-4bit",
+        "revision": "main",
+        "weightGb": 4.9,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "llama3_json",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "llama-4-scout-17b-16e/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "llama-4-scout-17b-16e",
+      "engine": "mlx",
+      "minEngineVersion": "0.24.1",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/Llama-4-Scout-17B-16E-Instruct-4bit",
+        "revision": "main",
+        "weightGb": 58,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 1048576,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "llama4_pythonic",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "llama-4-scout-17b-16e/vllm-fp8": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "vllm-fp8",
+      "modelId": "llama-4-scout-17b-16e",
+      "engine": "vllm",
+      "minEngineVersion": "0.8.3",
+      "quant": "FP8",
+      "weightBytesPerParam": 1.05,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "meta-llama/Llama-4-Scout-17B-16E-Instruct-FP8",
+        "revision": "main",
+        "weightGb": 109,
+        "format": "safetensors_fp8"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 1048576,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "llama4_pythonic",
+        "reasoningParser": null,
+        "extraArgs": [
+          "--enable-prefix-caching"
+        ],
+        "supportedTpDegrees": [
+          2,
+          4
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen25-coder-32b/sglang-fp8": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "sglang-fp8",
+      "modelId": "qwen25-coder-32b",
+      "engine": "sglang",
+      "minEngineVersion": "0.5.9",
+      "quant": "FP8",
+      "weightBytesPerParam": 1.05,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "Qwen/Qwen2.5-Coder-32B-Instruct-FP8",
+        "revision": "main",
+        "weightGb": 32.8,
+        "format": "safetensors_fp8"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen25",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          2,
+          4
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen25-coder-32b/vllm-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "vllm-4bit",
+      "modelId": "qwen25-coder-32b",
+      "engine": "vllm",
+      "minEngineVersion": "0.8.2",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ",
+        "revision": "main",
+        "weightGb": 18.8,
+        "format": "safetensors_awq"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "hermes",
+        "reasoningParser": null,
+        "extraArgs": [
+          "--enable-prefix-caching"
+        ],
+        "supportedTpDegrees": [
+          1,
+          2
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen25-coder-7b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "qwen25-coder-7b",
+      "engine": "mlx",
+      "minEngineVersion": "0.22.1",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit",
+        "revision": "main",
+        "weightGb": 4.6,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "hermes",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen25-coder-7b/ollama-q4": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "ollama-q4",
+      "modelId": "qwen25-coder-7b",
+      "engine": "ollama",
+      "minEngineVersion": "0.6.4",
+      "quant": "Q4_K_M",
+      "weightBytesPerParam": 0.58,
+      "artifact": {
+        "source": "ollama",
+        "repo": "qwen2.5-coder:7b",
+        "revision": "latest",
+        "weightGb": 4.8,
+        "format": "gguf"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "ollama_native",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-14b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "qwen3-14b",
+      "engine": "mlx",
+      "minEngineVersion": "0.22.1",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/Qwen3-14B-4bit",
+        "revision": "main",
+        "weightGb": 8.6,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen3",
+        "reasoningParser": "qwen3",
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-14b/sglang-fp8": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "sglang-fp8",
+      "modelId": "qwen3-14b",
+      "engine": "sglang",
+      "minEngineVersion": "0.5.9",
+      "quant": "FP8",
+      "weightBytesPerParam": 1.05,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "Qwen/Qwen3-14B-FP8",
+        "revision": "main",
+        "weightGb": 15.2,
+        "format": "safetensors_fp8"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen25",
+        "reasoningParser": "qwen3",
+        "extraArgs": [
+          "--enable-metrics"
+        ],
+        "supportedTpDegrees": [
+          1,
+          2
+        ]
+      },
+      "verifiedProtocols": [
+        "anthropic_messages",
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-235b-a22b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "qwen3-235b-a22b",
+      "engine": "mlx",
+      "minEngineVersion": "0.24.1",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/Qwen3-235B-A22B-4bit",
+        "revision": "main",
+        "weightGb": 118,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 262144,
+        "allowExtendedContext": true,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen3",
+        "reasoningParser": "qwen3",
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-235b-a22b/sglang-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "sglang-4bit",
+      "modelId": "qwen3-235b-a22b",
+      "engine": "sglang",
+      "minEngineVersion": "0.5.9",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "Qwen/Qwen3-235B-A22B-GPTQ-Int4",
+        "revision": "main",
+        "weightGb": 128,
+        "format": "safetensors_int4"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 262144,
+        "allowExtendedContext": true,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen25",
+        "reasoningParser": "qwen3",
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          4,
+          8
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-4b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "qwen3-4b",
+      "engine": "mlx",
+      "minEngineVersion": "0.22.1",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/Qwen3-4B-4bit",
+        "revision": "main",
+        "weightGb": 2.6,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen3",
+        "reasoningParser": "qwen3",
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-5-35b-a3b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "qwen3-5-35b-a3b",
+      "engine": "mlx",
+      "minEngineVersion": "0.24.1",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/Qwen3.5-35B-A3B-4bit",
+        "revision": "main",
+        "weightGb": 19.8,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 1048576,
+        "allowExtendedContext": true,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen3_coder",
+        "reasoningParser": "qwen3",
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-5-35b-a3b/sglang-fp8": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "sglang-fp8",
+      "modelId": "qwen3-5-35b-a3b",
+      "engine": "sglang",
+      "minEngineVersion": "0.5.9",
+      "quant": "FP8",
+      "weightBytesPerParam": 1.05,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "Qwen/Qwen3.5-35B-A3B-FP8",
+        "revision": "main",
+        "weightGb": 35.6,
+        "format": "safetensors_fp8"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 1048576,
+        "allowExtendedContext": true,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen3_coder",
+        "reasoningParser": "qwen3",
+        "extraArgs": [
+          "--enable-metrics"
+        ],
+        "supportedTpDegrees": [
+          1,
+          2,
+          4
+        ]
+      },
+      "verifiedProtocols": [
+        "anthropic_messages",
+        "openai_chat"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-8b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "qwen3-8b",
+      "engine": "mlx",
+      "minEngineVersion": "0.22.1",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/Qwen3-8B-4bit",
+        "revision": "main",
+        "weightGb": 5,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen3",
+        "reasoningParser": "qwen3",
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-8b/vllm-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "vllm-4bit",
+      "modelId": "qwen3-8b",
+      "engine": "vllm",
+      "minEngineVersion": "0.8.2",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "Qwen/Qwen3-8B-AWQ",
+        "revision": "main",
+        "weightGb": 5,
+        "format": "safetensors_awq"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "allowExtendedContext": false,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "hermes",
+        "reasoningParser": "qwen3",
+        "extraArgs": [
+          "--enable-prefix-caching",
+          "--enable-auto-tool-choice"
+        ],
+        "supportedTpDegrees": [
+          1,
+          2
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-coder-30b-a3b/llamacpp-q4km": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "llamacpp-q4km",
+      "modelId": "qwen3-coder-30b-a3b",
+      "status": "active",
+      "engine": "llama_cpp",
+      "minEngineVersion": "b4812",
+      "quant": "Q4_K_M",
+      "weightBytesPerParam": 0.58,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+        "revision": "main",
+        "weightGb": 18,
+        "format": "gguf",
+        "filePattern": "*Q4_K_M.gguf"
+      },
+      "speculative": null,
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 1048576,
+        "allowExtendedContext": true,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "jinja",
+        "reasoningParser": null,
+        "extraArgs": [
+          "--jinja",
+          "-fa"
+        ],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated"
+    },
+    "qwen3-coder-30b-a3b/mlx-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "mlx-4bit",
+      "modelId": "qwen3-coder-30b-a3b",
+      "engine": "mlx",
+      "minEngineVersion": "0.24.1",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit",
+        "revision": "main",
+        "weightGb": 17.6,
+        "format": "mlx_safetensors"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 1048576,
+        "allowExtendedContext": true,
+        "preferredKvDtypes": [
+          "q8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen3_coder",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          1
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    },
+    "qwen3-coder-30b-a3b/sglang-fp8-eagle3": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "sglang-fp8-eagle3",
+      "modelId": "qwen3-coder-30b-a3b",
+      "status": "active",
+      "engine": "sglang",
+      "minEngineVersion": "0.5.9",
+      "quant": "FP8",
+      "weightBytesPerParam": 1.05,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8",
+        "revision": "main",
+        "weightGb": 32.1,
+        "format": "safetensors_fp8"
+      },
+      "speculative": {
+        "algorithm": "EAGLE3",
+        "draftRepo": "Qwen/Qwen3-Coder-30B-A3B-EAGLE3",
+        "draftWeightGb": 1.3,
+        "numSteps": 5,
+        "topk": 8,
+        "maxAcceptFactor": 2.8
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 1048576,
+        "allowExtendedContext": true,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen3_coder",
+        "reasoningParser": null,
+        "extraArgs": [],
+        "supportedTpDegrees": [
+          2,
+          4
+        ]
+      },
+      "verifiedProtocols": [
+        "anthropic_messages",
+        "openai_chat"
+      ],
+      "tier": "community"
+    },
+    "qwen3-coder-30b-a3b/sglang-fp8": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "sglang-fp8",
+      "modelId": "qwen3-coder-30b-a3b",
+      "status": "active",
+      "engine": "sglang",
+      "minEngineVersion": "0.5.9",
+      "quant": "FP8",
+      "weightBytesPerParam": 1.05,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8",
+        "revision": "main",
+        "weightGb": 30.8,
+        "format": "safetensors_fp8"
+      },
+      "speculative": null,
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 1048576,
+        "allowExtendedContext": true,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen3_coder",
+        "reasoningParser": null,
+        "extraArgs": [
+          "--enable-metrics"
+        ],
+        "supportedTpDegrees": [
+          1,
+          2,
+          4
+        ]
+      },
+      "verifiedProtocols": [
+        "anthropic_messages",
+        "openai_chat"
+      ],
+      "tier": "curated"
+    },
+    "qwen3-coder-30b-a3b/vllm-4bit": {
+      "schemaVersion": "ccs-registry.recipe/v1",
+      "recipeId": "vllm-4bit",
+      "modelId": "qwen3-coder-30b-a3b",
+      "engine": "vllm",
+      "minEngineVersion": "0.8.2",
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "Qwen/Qwen3-Coder-30B-A3B-Instruct-AWQ",
+        "revision": "main",
+        "weightGb": 17.6,
+        "format": "safetensors_awq"
+      },
+      "contextPolicy": {
+        "mode": "auto_fit",
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 1048576,
+        "allowExtendedContext": true,
+        "preferredKvDtypes": [
+          "fp8",
+          "fp16"
+        ]
+      },
+      "launchTemplate": {
+        "toolCallParser": "qwen3_coder",
+        "reasoningParser": null,
+        "extraArgs": [
+          "--enable-prefix-caching",
+          "--enable-auto-tool-choice"
+        ],
+        "supportedTpDegrees": [
+          1,
+          2,
+          4
+        ]
+      },
+      "verifiedProtocols": [
+        "openai_chat",
+        "anthropic_messages"
+      ],
+      "tier": "curated",
+      "status": "active"
+    }
+  },
+  "benchmarks": [
+    {
+      "benchmarkKey": "gemma-3-12b|apple-m3-pro-18g|1|mlx-4bit|1|q8|macos|unified_soc|1",
+      "modelId": "gemma-3-12b",
+      "skuId": "apple-m3-pro-18g",
+      "gpuCount": 1,
+      "recipeId": "mlx-4bit",
+      "tpDegree": 1,
+      "kvDtype": "q8",
+      "osFamily": "macos",
+      "interconnect": "unified_soc",
+      "concurrency": 1,
+      "quorumStatus": "verified_3_3",
+      "independentAccounts": 3,
+      "medianDecodeTokS": 16.8,
+      "p10DecodeTokS": 16.4,
+      "p90DecodeTokS": 17.12,
+      "medianTtftP50Ms": 410,
+      "throughputTokSPerGpu": 16.8,
+      "mbuPct": 80.2,
+      "configuredContextTokens": 65536,
+      "contextScaling": {
+        "points": [
+          {
+            "contextTokens": 8192,
+            "decodeTokPerSec": 16.8,
+            "ttftP50Ms": 410,
+            "vramUsedGb": 8.2,
+            "p10": 15.2,
+            "p90": 18,
+            "mbuPct": 80.2,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 32768,
+            "decodeTokPerSec": 14.9,
+            "ttftP50Ms": 1420,
+            "vramUsedGb": 9,
+            "p10": 13.6,
+            "p90": 16,
+            "mbuPct": 79.5,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 65536,
+            "decodeTokPerSec": 13.1,
+            "ttftP50Ms": 2980,
+            "vramUsedGb": 10.1,
+            "p10": 11.9,
+            "p90": 14.1,
+            "mbuPct": 79.6,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          }
+        ],
+        "cliffAtTokens": null,
+        "oomAtTokens": null
+      },
+      "prSamples": [
+        {
+          "submissionId": "2026-12-01-alex91-6b11de01",
+          "maskedHandle": "@a****x",
+          "decodeTokSP50": 16.8,
+          "mbuPct": 80.2,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-nchoi-7c22ef02",
+          "maskedHandle": "@n****i",
+          "decodeTokSP50": 16.3,
+          "mbuPct": 77.8,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-tkim88-8d33fa03",
+          "maskedHandle": "@t****m",
+          "decodeTokSP50": 17.2,
+          "mbuPct": 82.1,
+          "submittedAtDate": "2026-12-01"
+        }
+      ]
+    },
+    {
+      "benchmarkKey": "llama-4-scout-17b-16e|apple-m2-ultra-192g|1|mlx-4bit|1|q8|macos|unified_soc|1",
+      "modelId": "llama-4-scout-17b-16e",
+      "skuId": "apple-m2-ultra-192g",
+      "gpuCount": 1,
+      "recipeId": "mlx-4bit",
+      "tpDegree": 1,
+      "kvDtype": "q8",
+      "osFamily": "macos",
+      "interconnect": "unified_soc",
+      "concurrency": 1,
+      "quorumStatus": "verified_3_3",
+      "independentAccounts": 3,
+      "medianDecodeTokS": 48.6,
+      "p10DecodeTokS": 47.64,
+      "p90DecodeTokS": 49.24,
+      "medianTtftP50Ms": 295,
+      "throughputTokSPerGpu": 48.6,
+      "mbuPct": 61.9,
+      "configuredContextTokens": 1048576,
+      "contextScaling": {
+        "points": [
+          {
+            "contextTokens": 8192,
+            "decodeTokPerSec": 48.6,
+            "ttftP50Ms": 295,
+            "vramUsedGb": 59.3,
+            "p10": 44.8,
+            "p90": 51.8,
+            "mbuPct": 61.9,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 65536,
+            "decodeTokPerSec": 43.2,
+            "ttftP50Ms": 1240,
+            "vramUsedGb": 60.8,
+            "p10": 39.8,
+            "p90": 46.2,
+            "mbuPct": 62.9,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 262144,
+            "decodeTokPerSec": 33.4,
+            "ttftP50Ms": 5420,
+            "vramUsedGb": 65.8,
+            "p10": 30.8,
+            "p90": 35.8,
+            "mbuPct": 69.5,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 524288,
+            "decodeTokPerSec": 24.8,
+            "ttftP50Ms": 12200,
+            "vramUsedGb": 72.5,
+            "p10": 22.8,
+            "p90": 26.6,
+            "mbuPct": 72.4,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 1048576,
+            "decodeTokPerSec": 16.8,
+            "ttftP50Ms": 28400,
+            "vramUsedGb": 85.9,
+            "p10": 15.4,
+            "p90": 18,
+            "mbuPct": 77.2,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          }
+        ],
+        "cliffAtTokens": null,
+        "oomAtTokens": null
+      },
+      "prSamples": [
+        {
+          "submissionId": "2026-12-01-alex91-7a11bc01",
+          "maskedHandle": "@a****x",
+          "decodeTokSP50": 48.6,
+          "mbuPct": 61.9,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-linw77-9c33de03",
+          "maskedHandle": "@l****w",
+          "decodeTokSP50": 49.4,
+          "mbuPct": 62.9,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-mchen4-8b22cd02",
+          "maskedHandle": "@m****4",
+          "decodeTokSP50": 47.4,
+          "mbuPct": 60.4,
+          "submittedAtDate": "2026-12-01"
+        }
+      ]
+    },
+    {
+      "benchmarkKey": "qwen3-5-35b-a3b|apple-m2-ultra-192g|1|mlx-4bit|1|q8|macos|unified_soc|1",
+      "modelId": "qwen3-5-35b-a3b",
+      "skuId": "apple-m2-ultra-192g",
+      "gpuCount": 1,
+      "recipeId": "mlx-4bit",
+      "tpDegree": 1,
+      "kvDtype": "q8",
+      "osFamily": "macos",
+      "interconnect": "unified_soc",
+      "concurrency": 1,
+      "quorumStatus": "verified_3_3",
+      "independentAccounts": 3,
+      "medianDecodeTokS": 118.4,
+      "p10DecodeTokS": 116.64,
+      "p90DecodeTokS": 119.76,
+      "medianTtftP50Ms": 175,
+      "throughputTokSPerGpu": 118.4,
+      "mbuPct": 30.7,
+      "configuredContextTokens": 1048576,
+      "contextScaling": {
+        "points": [
+          {
+            "contextTokens": 8192,
+            "decodeTokPerSec": 118.4,
+            "ttftP50Ms": 175,
+            "vramUsedGb": 20.6,
+            "p10": 110.2,
+            "p90": 125,
+            "mbuPct": 30.7,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 65536,
+            "decodeTokPerSec": 109.2,
+            "ttftP50Ms": 620,
+            "vramUsedGb": 21.9,
+            "p10": 101.5,
+            "p90": 115.8,
+            "mbuPct": 45,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 262144,
+            "decodeTokPerSec": 68.4,
+            "ttftP50Ms": 2640,
+            "vramUsedGb": 26.2,
+            "p10": 63.2,
+            "p90": 72.8,
+            "mbuPct": 64,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 1048576,
+            "decodeTokPerSec": 24.6,
+            "ttftP50Ms": 13400,
+            "vramUsedGb": 43,
+            "p10": 22.8,
+            "p90": 26.2,
+            "mbuPct": 74.5,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          }
+        ],
+        "cliffAtTokens": null,
+        "oomAtTokens": null
+      },
+      "prSamples": [
+        {
+          "submissionId": "2026-12-01-alex91-3e11ab01",
+          "maskedHandle": "@a****x",
+          "decodeTokSP50": 118.4,
+          "mbuPct": 30.7,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-mchen4-4f22bc02",
+          "maskedHandle": "@m****4",
+          "decodeTokSP50": 116.2,
+          "mbuPct": 30.2,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-rpatel-5a33cd03",
+          "maskedHandle": "@r****l",
+          "decodeTokSP50": 120.1,
+          "mbuPct": 31.2,
+          "submittedAtDate": "2026-12-01"
+        }
+      ]
+    },
+    {
+      "benchmarkKey": "qwen3-8b|apple-m3-pro-18g|1|mlx-4bit|1|q8|macos|unified_soc|1",
+      "modelId": "qwen3-8b",
+      "skuId": "apple-m3-pro-18g",
+      "gpuCount": 1,
+      "recipeId": "mlx-4bit",
+      "tpDegree": 1,
+      "kvDtype": "q8",
+      "osFamily": "macos",
+      "interconnect": "unified_soc",
+      "concurrency": 1,
+      "quorumStatus": "verified_3_3",
+      "independentAccounts": 3,
+      "medianDecodeTokS": 25.8,
+      "p10DecodeTokS": 25.24,
+      "p90DecodeTokS": 26.12,
+      "medianTtftP50Ms": 290,
+      "throughputTokSPerGpu": 25.8,
+      "mbuPct": 88.4,
+      "configuredContextTokens": 65536,
+      "contextScaling": {
+        "points": [
+          {
+            "contextTokens": 8192,
+            "decodeTokPerSec": 25.8,
+            "ttftP50Ms": 290,
+            "vramUsedGb": 6.2,
+            "p10": 23.5,
+            "p90": 27.6,
+            "mbuPct": 88.4,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 32768,
+            "decodeTokPerSec": 18.6,
+            "ttftP50Ms": 1040,
+            "vramUsedGb": 8,
+            "p10": 17,
+            "p90": 20,
+            "mbuPct": 87.1,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 65536,
+            "decodeTokPerSec": 13.8,
+            "ttftP50Ms": 2180,
+            "vramUsedGb": 10.6,
+            "p10": 12.6,
+            "p90": 14.8,
+            "mbuPct": 87.7,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          }
+        ],
+        "cliffAtTokens": null,
+        "oomAtTokens": null
+      },
+      "prSamples": [
+        {
+          "submissionId": "2026-12-01-alex91-9e44ab01",
+          "maskedHandle": "@a****x",
+          "decodeTokSP50": 25.8,
+          "mbuPct": 88.4,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-nchoi-0f55bc02",
+          "maskedHandle": "@n****i",
+          "decodeTokSP50": 25.1,
+          "mbuPct": 86,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-rpatel-1a66cd03",
+          "maskedHandle": "@r****l",
+          "decodeTokSP50": 26.2,
+          "mbuPct": 89.7,
+          "submittedAtDate": "2026-12-01"
+        }
+      ]
+    },
+    {
+      "benchmarkKey": "qwen3-coder-30b-a3b|apple-m2-ultra-192g|1|mlx-4bit|1|q8|macos|unified_soc|1",
+      "modelId": "qwen3-coder-30b-a3b",
+      "skuId": "apple-m2-ultra-192g",
+      "gpuCount": 1,
+      "recipeId": "mlx-4bit",
+      "tpDegree": 1,
+      "kvDtype": "q8",
+      "osFamily": "macos",
+      "interconnect": "unified_soc",
+      "concurrency": 1,
+      "quorumStatus": "verified_3_3",
+      "independentAccounts": 3,
+      "medianDecodeTokS": 114.2,
+      "p10DecodeTokS": 112.28,
+      "p90DecodeTokS": 115.32,
+      "medianTtftP50Ms": 188,
+      "throughputTokSPerGpu": 114.2,
+      "mbuPct": 31.9,
+      "configuredContextTokens": 1048576,
+      "contextScaling": {
+        "points": [
+          {
+            "contextTokens": 8192,
+            "decodeTokPerSec": 114.2,
+            "ttftP50Ms": 188,
+            "vramUsedGb": 18.8,
+            "p10": 106.5,
+            "p90": 120.4,
+            "mbuPct": 31.9,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 32768,
+            "decodeTokPerSec": 107.8,
+            "ttftP50Ms": 410,
+            "vramUsedGb": 20.1,
+            "p10": 100.2,
+            "p90": 113.9,
+            "mbuPct": 47,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 65536,
+            "decodeTokPerSec": 99.4,
+            "ttftP50Ms": 760,
+            "vramUsedGb": 21.8,
+            "p10": 92.8,
+            "p90": 105,
+            "mbuPct": 64.2,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 131072,
+            "decodeTokPerSec": 73.5,
+            "ttftP50Ms": 1590,
+            "vramUsedGb": 25.1,
+            "p10": 68.4,
+            "p90": 77.9,
+            "mbuPct": 78.2,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 262144,
+            "decodeTokPerSec": 43.2,
+            "ttftP50Ms": 3620,
+            "vramUsedGb": 31.8,
+            "p10": 40.1,
+            "p90": 46,
+            "mbuPct": 82.2,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 524288,
+            "decodeTokPerSec": 23.1,
+            "ttftP50Ms": 8140,
+            "vramUsedGb": 45.2,
+            "p10": 21.4,
+            "p90": 24.6,
+            "mbuPct": 82.6,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 1048576,
+            "decodeTokPerSec": 11.9,
+            "ttftP50Ms": 19400,
+            "vramUsedGb": 72,
+            "p10": 10.9,
+            "p90": 12.7,
+            "mbuPct": 82.4,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          }
+        ],
+        "cliffAtTokens": null,
+        "oomAtTokens": null
+      },
+      "prSamples": [
+        {
+          "submissionId": "2026-12-01-alex91-7a31c901",
+          "maskedHandle": "@a****x",
+          "decodeTokSP50": 114.2,
+          "mbuPct": 31.9,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-mchen4-8b20e412",
+          "maskedHandle": "@m****4",
+          "decodeTokSP50": 111.8,
+          "mbuPct": 31.2,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-rpatel-9c44d123",
+          "maskedHandle": "@r****l",
+          "decodeTokSP50": 115.6,
+          "mbuPct": 32.3,
+          "submittedAtDate": "2026-12-01"
+        }
+      ]
+    },
+    {
+      "benchmarkKey": "qwen3-coder-30b-a3b|nvidia-a100-sxm4-80g|4|sglang-fp8-eagle3|4|fp16|linux|nvlink|1",
+      "modelId": "qwen3-coder-30b-a3b",
+      "skuId": "nvidia-a100-sxm4-80g",
+      "gpuCount": 4,
+      "recipeId": "sglang-fp8-eagle3",
+      "tpDegree": 4,
+      "kvDtype": "fp16",
+      "osFamily": "linux",
+      "interconnect": "nvlink",
+      "concurrency": 1,
+      "quorumStatus": "candidate_1_3",
+      "independentAccounts": 1,
+      "medianDecodeTokS": 168,
+      "p10DecodeTokS": 168,
+      "p90DecodeTokS": 168,
+      "medianTtftP50Ms": 168,
+      "throughputTokSPerGpu": 158,
+      "mbuPct": 8.8,
+      "configuredContextTokens": 262144,
+      "contextScaling": {
+        "points": [
+          {
+            "contextTokens": 8192,
+            "decodeTokPerSec": 174,
+            "ttftP50Ms": 168,
+            "vramUsedGb": 34.9,
+            "p10": 162,
+            "p90": 184,
+            "mbuPct": 9.1,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 32768,
+            "decodeTokPerSec": 166,
+            "ttftP50Ms": 310,
+            "vramUsedGb": 37.3,
+            "p10": 154,
+            "p90": 176,
+            "mbuPct": 13.6,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 65536,
+            "decodeTokPerSec": 156,
+            "ttftP50Ms": 520,
+            "vramUsedGb": 40.5,
+            "p10": 144,
+            "p90": 166,
+            "mbuPct": 19,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 131072,
+            "decodeTokPerSec": 138,
+            "ttftP50Ms": 960,
+            "vramUsedGb": 47,
+            "p10": 128,
+            "p90": 147,
+            "mbuPct": 27.7,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 262144,
+            "decodeTokPerSec": 108,
+            "ttftP50Ms": 2040,
+            "vramUsedGb": 59.9,
+            "p10": 99,
+            "p90": 116,
+            "mbuPct": 38.7,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          }
+        ],
+        "cliffAtTokens": null,
+        "oomAtTokens": null
+      },
+      "prSamples": [
+        {
+          "submissionId": "2026-12-01-linw77-7d44de56",
+          "maskedHandle": "@l****w",
+          "decodeTokSP50": 168,
+          "mbuPct": 8.8,
+          "submittedAtDate": "2026-12-01"
+        }
+      ]
+    },
+    {
+      "benchmarkKey": "qwen3-coder-30b-a3b|nvidia-a100-sxm4-80g|4|sglang-fp8|4|fp16|linux|nvlink|1",
+      "modelId": "qwen3-coder-30b-a3b",
+      "skuId": "nvidia-a100-sxm4-80g",
+      "gpuCount": 4,
+      "recipeId": "sglang-fp8",
+      "tpDegree": 4,
+      "kvDtype": "fp16",
+      "osFamily": "linux",
+      "interconnect": "nvlink",
+      "concurrency": 1,
+      "quorumStatus": "verified_3_3",
+      "independentAccounts": 3,
+      "medianDecodeTokS": 148,
+      "p10DecodeTokS": 146.56,
+      "p90DecodeTokS": 149.92,
+      "medianTtftP50Ms": 148,
+      "throughputTokSPerGpu": 120,
+      "mbuPct": 7.7,
+      "configuredContextTokens": 1048576,
+      "contextScaling": {
+        "points": [
+          {
+            "contextTokens": 8192,
+            "decodeTokPerSec": 148,
+            "ttftP50Ms": 148,
+            "vramUsedGb": 33.6,
+            "p10": 138,
+            "p90": 156,
+            "mbuPct": 7.7,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 32768,
+            "decodeTokPerSec": 141,
+            "ttftP50Ms": 295,
+            "vramUsedGb": 36,
+            "p10": 132,
+            "p90": 149,
+            "mbuPct": 11.6,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 65536,
+            "decodeTokPerSec": 131.5,
+            "ttftP50Ms": 490,
+            "vramUsedGb": 39.2,
+            "p10": 122,
+            "p90": 139,
+            "mbuPct": 16,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 131072,
+            "decodeTokPerSec": 114.8,
+            "ttftP50Ms": 920,
+            "vramUsedGb": 45.7,
+            "p10": 106,
+            "p90": 122,
+            "mbuPct": 23,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 262144,
+            "decodeTokPerSec": 92.4,
+            "ttftP50Ms": 1950,
+            "vramUsedGb": 58.6,
+            "p10": 85,
+            "p90": 98.5,
+            "mbuPct": 33.1,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 524288,
+            "decodeTokPerSec": 68.5,
+            "ttftP50Ms": 4280,
+            "vramUsedGb": 84.3,
+            "p10": 63,
+            "p90": 73.2,
+            "mbuPct": 46.2,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 1048576,
+            "decodeTokPerSec": 47.6,
+            "ttftP50Ms": 9650,
+            "vramUsedGb": 135.9,
+            "p10": 43.8,
+            "p90": 51,
+            "mbuPct": 62.2,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          }
+        ],
+        "cliffAtTokens": null,
+        "oomAtTokens": null
+      },
+      "prSamples": [
+        {
+          "submissionId": "2026-12-01-dverma-6c33cd45",
+          "maskedHandle": "@d****a",
+          "decodeTokSP50": 150.4,
+          "mbuPct": 7.9,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-kudo98-5a22bc34",
+          "maskedHandle": "@k****o",
+          "decodeTokSP50": 146.2,
+          "mbuPct": 7.6,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-linw77-4f10ab21",
+          "maskedHandle": "@l****w",
+          "decodeTokSP50": 148,
+          "mbuPct": 7.7,
+          "submittedAtDate": "2026-12-01"
+        }
+      ]
+    },
+    {
+      "benchmarkKey": "qwen3-coder-30b-a3b|nvidia-rtx-3090-24g|1|llamacpp-q4km|1|q8|linux|pcie_gen4|1",
+      "modelId": "qwen3-coder-30b-a3b",
+      "skuId": "nvidia-rtx-3090-24g",
+      "gpuCount": 1,
+      "recipeId": "llamacpp-q4km",
+      "tpDegree": 1,
+      "kvDtype": "q8",
+      "osFamily": "linux",
+      "interconnect": "pcie_gen4",
+      "concurrency": 1,
+      "quorumStatus": "verified_3_3",
+      "independentAccounts": 3,
+      "medianDecodeTokS": 66,
+      "p10DecodeTokS": 64.56,
+      "p90DecodeTokS": 67.12,
+      "medianTtftP50Ms": 245,
+      "throughputTokSPerGpu": 66,
+      "mbuPct": 15.8,
+      "configuredContextTokens": 131072,
+      "contextScaling": {
+        "points": [
+          {
+            "contextTokens": 8192,
+            "decodeTokPerSec": 66,
+            "ttftP50Ms": 245,
+            "vramUsedGb": 18.8,
+            "p10": 60,
+            "p90": 71,
+            "mbuPct": 15.8,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 32768,
+            "decodeTokPerSec": 58,
+            "ttftP50Ms": 480,
+            "vramUsedGb": 20.1,
+            "p10": 53,
+            "p90": 62.5,
+            "mbuPct": 21.6,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 65536,
+            "decodeTokPerSec": 44,
+            "ttftP50Ms": 860,
+            "vramUsedGb": 21.8,
+            "p10": 40,
+            "p90": 47.8,
+            "mbuPct": 24.3,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 131072,
+            "decodeTokPerSec": 7.4,
+            "ttftP50Ms": 4420,
+            "vramUsedGb": 23.9,
+            "p10": 6.2,
+            "p90": 8.6,
+            "mbuPct": 6.7,
+            "cpuOffloadDetected": true,
+            "cliffReason": "128k KV spills past 24GB VRAM onto PCIe"
+          }
+        ],
+        "cliffAtTokens": 131072,
+        "oomAtTokens": null
+      },
+      "prSamples": [
+        {
+          "submissionId": "2026-12-01-alex91-a110ef01",
+          "maskedHandle": "@a****x",
+          "decodeTokSP50": 66,
+          "mbuPct": 15.8,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-nchoi-b221fa02",
+          "maskedHandle": "@n****i",
+          "decodeTokSP50": 64.2,
+          "mbuPct": 15.3,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-tkim88-c332ab03",
+          "maskedHandle": "@t****m",
+          "decodeTokSP50": 67.4,
+          "mbuPct": 16.1,
+          "submittedAtDate": "2026-12-01"
+        }
+      ]
+    },
+    {
+      "benchmarkKey": "qwen3-coder-30b-a3b|nvidia-rtx-4090-24g|1|vllm-4bit|1|fp8|linux|pcie_gen4|1",
+      "modelId": "qwen3-coder-30b-a3b",
+      "skuId": "nvidia-rtx-4090-24g",
+      "gpuCount": 1,
+      "recipeId": "vllm-4bit",
+      "tpDegree": 1,
+      "kvDtype": "fp8",
+      "osFamily": "linux",
+      "interconnect": "pcie_gen4",
+      "concurrency": 1,
+      "quorumStatus": "verified_3_3",
+      "independentAccounts": 3,
+      "medianDecodeTokS": 102,
+      "p10DecodeTokS": 100.72,
+      "p90DecodeTokS": 103.2,
+      "medianTtftP50Ms": 195,
+      "throughputTokSPerGpu": 102,
+      "mbuPct": 22.6,
+      "configuredContextTokens": 131072,
+      "contextScaling": {
+        "points": [
+          {
+            "contextTokens": 8192,
+            "decodeTokPerSec": 102,
+            "ttftP50Ms": 195,
+            "vramUsedGb": 18.8,
+            "p10": 94,
+            "p90": 109,
+            "mbuPct": 22.6,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 32768,
+            "decodeTokPerSec": 88,
+            "ttftP50Ms": 390,
+            "vramUsedGb": 20.1,
+            "p10": 81,
+            "p90": 94,
+            "mbuPct": 30.5,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 65536,
+            "decodeTokPerSec": 64,
+            "ttftP50Ms": 680,
+            "vramUsedGb": 21.8,
+            "p10": 58,
+            "p90": 69,
+            "mbuPct": 32.8,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 131072,
+            "decodeTokPerSec": 9.2,
+            "ttftP50Ms": 3840,
+            "vramUsedGb": 23.9,
+            "p10": 7.8,
+            "p90": 10.6,
+            "mbuPct": 7.8,
+            "cpuOffloadDetected": true,
+            "cliffReason": "128k KV spills past 24GB VRAM onto PCIe"
+          }
+        ],
+        "cliffAtTokens": 131072,
+        "oomAtTokens": null
+      },
+      "prSamples": [
+        {
+          "submissionId": "2026-12-01-mchen4-4d88cd01",
+          "maskedHandle": "@m****4",
+          "decodeTokSP50": 102,
+          "mbuPct": 22.6,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-nchoi-5e99de02",
+          "maskedHandle": "@n****i",
+          "decodeTokSP50": 100.4,
+          "mbuPct": 22.3,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-rpatel-6f00ef03",
+          "maskedHandle": "@r****l",
+          "decodeTokSP50": 103.5,
+          "mbuPct": 22.9,
+          "submittedAtDate": "2026-12-01"
+        }
+      ]
+    },
+    {
+      "benchmarkKey": "qwen3-coder-30b-a3b|nvidia-rtx-5090-32g|1|vllm-4bit|1|fp8|linux|pcie_gen5|1",
+      "modelId": "qwen3-coder-30b-a3b",
+      "skuId": "nvidia-rtx-5090-32g",
+      "gpuCount": 1,
+      "recipeId": "vllm-4bit",
+      "tpDegree": 1,
+      "kvDtype": "fp8",
+      "osFamily": "linux",
+      "interconnect": "pcie_gen5",
+      "concurrency": 1,
+      "quorumStatus": "verified_3_3",
+      "independentAccounts": 3,
+      "medianDecodeTokS": 172,
+      "p10DecodeTokS": 170,
+      "p90DecodeTokS": 174.08,
+      "medianTtftP50Ms": 130,
+      "throughputTokSPerGpu": 172,
+      "mbuPct": 21.4,
+      "configuredContextTokens": 262144,
+      "contextScaling": {
+        "points": [
+          {
+            "contextTokens": 8192,
+            "decodeTokPerSec": 172,
+            "ttftP50Ms": 130,
+            "vramUsedGb": 18.8,
+            "p10": 159,
+            "p90": 184,
+            "mbuPct": 21.4,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 32768,
+            "decodeTokPerSec": 158,
+            "ttftP50Ms": 260,
+            "vramUsedGb": 20.1,
+            "p10": 146,
+            "p90": 169,
+            "mbuPct": 30.8,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 65536,
+            "decodeTokPerSec": 138,
+            "ttftP50Ms": 450,
+            "vramUsedGb": 21.8,
+            "p10": 127,
+            "p90": 147,
+            "mbuPct": 39.8,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 131072,
+            "decodeTokPerSec": 94,
+            "ttftP50Ms": 920,
+            "vramUsedGb": 25.1,
+            "p10": 86,
+            "p90": 101,
+            "mbuPct": 44.7,
+            "cpuOffloadDetected": false,
+            "cliffReason": null
+          },
+          {
+            "contextTokens": 262144,
+            "decodeTokPerSec": 11.4,
+            "ttftP50Ms": 4120,
+            "vramUsedGb": 31.8,
+            "p10": 9.8,
+            "p90": 12.9,
+            "mbuPct": 9.7,
+            "cpuOffloadDetected": true,
+            "cliffReason": "262k context exceeds 32GB VRAM; KV spills across PCIe"
+          }
+        ],
+        "cliffAtTokens": 262144,
+        "oomAtTokens": null
+      },
+      "prSamples": [
+        {
+          "submissionId": "2026-12-01-alex91-1a55ef01",
+          "maskedHandle": "@a****x",
+          "decodeTokSP50": 172,
+          "mbuPct": 21.4,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-nchoi-2b66fa02",
+          "maskedHandle": "@n****i",
+          "decodeTokSP50": 169.5,
+          "mbuPct": 21.1,
+          "submittedAtDate": "2026-12-01"
+        },
+        {
+          "submissionId": "2026-12-01-tkim88-3c77ab03",
+          "maskedHandle": "@t****m",
+          "decodeTokSP50": 174.6,
+          "mbuPct": 21.8,
+          "submittedAtDate": "2026-12-01"
+        }
+      ]
+    }
+  ],
+  "skuRecommendations": {
+    "apple-m2-ultra-192g": {
+      "skuId": "apple-m2-ultra-192g",
+      "gpuCount": 1,
+      "poolGb": 144,
+      "fitModels": [
+        {
+          "modelId": "qwen3-235b-a22b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 65536,
+          "overheadGb": 0.87,
+          "totalGbAt64k": 125.43,
+          "totalGbAtAutoCtx": 125.43,
+          "estDecodeTokS": 39,
+          "codingScore": 81.9,
+          "isPareto": true,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-5-35b-a3b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 1048576,
+          "overheadGb": 0.81,
+          "totalGbAt64k": 21.38,
+          "totalGbAtAutoCtx": 31.95,
+          "estDecodeTokS": 118.4,
+          "codingScore": 77.6,
+          "isPareto": true,
+          "hasVerifiedBenchmark": true
+        },
+        {
+          "modelId": "qwen3-4b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.86,
+          "totalGbAt64k": 8.48,
+          "totalGbAtAutoCtx": 13.56,
+          "estDecodeTokS": 123.3,
+          "codingScore": 54,
+          "isPareto": true,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "deepseek-r1-70b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.92,
+          "totalGbAt64k": 54.58,
+          "totalGbAtAutoCtx": 65.86,
+          "estDecodeTokS": 13.7,
+          "codingScore": 80.4,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-coder-30b-a3b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 1048576,
+          "overheadGb": 0.84,
+          "totalGbAt64k": 21.79,
+          "totalGbAtAutoCtx": 72.54,
+          "estDecodeTokS": 114.2,
+          "codingScore": 76.2,
+          "isPareto": false,
+          "hasVerifiedBenchmark": true
+        },
+        {
+          "modelId": "llama-4-scout-17b-16e",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 1048576,
+          "overheadGb": 0.83,
+          "totalGbAt64k": 61.13,
+          "totalGbAtAutoCtx": 86.51,
+          "estDecodeTokS": 48.6,
+          "codingScore": 74.5,
+          "isPareto": false,
+          "hasVerifiedBenchmark": true
+        },
+        {
+          "modelId": "glm-4-32b-coder",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.83,
+          "totalGbAt64k": 22.16,
+          "totalGbAtAutoCtx": 24.31,
+          "estDecodeTokS": 29.2,
+          "codingScore": 74.1,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "devstral-small-24b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.86,
+          "totalGbAt64k": 20.64,
+          "totalGbAtAutoCtx": 26.28,
+          "estDecodeTokS": 37.1,
+          "codingScore": 73.6,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-14b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.86,
+          "totalGbAt64k": 15.04,
+          "totalGbAtAutoCtx": 20.68,
+          "estDecodeTokS": 53.9,
+          "codingScore": 71.2,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "gemma-3-12b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.83,
+          "totalGbAt64k": 10.44,
+          "totalGbAtAutoCtx": 12.69,
+          "estDecodeTokS": 64,
+          "codingScore": 68.5,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-8b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.86,
+          "totalGbAt64k": 10.88,
+          "totalGbAtAutoCtx": 15.96,
+          "estDecodeTokS": 82.5,
+          "codingScore": 64.2,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen25-coder-7b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.82,
+          "totalGbAt64k": 7.38,
+          "totalGbAtAutoCtx": 9.35,
+          "estDecodeTokS": 91.9,
+          "codingScore": 61.5,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "llama-3-1-8b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.85,
+          "totalGbAt64k": 10.22,
+          "totalGbAtAutoCtx": 14.73,
+          "estDecodeTokS": 84.7,
+          "codingScore": 56.8,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        }
+      ]
+    },
+    "apple-m3-pro-18g": {
+      "skuId": "apple-m3-pro-18g",
+      "gpuCount": 1,
+      "poolGb": 14.3,
+      "fitModels": [
+        {
+          "modelId": "gemma-3-12b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.83,
+          "totalGbAt64k": 10.44,
+          "totalGbAtAutoCtx": 12.69,
+          "estDecodeTokS": 16.8,
+          "codingScore": 68.5,
+          "isPareto": true,
+          "hasVerifiedBenchmark": true
+        },
+        {
+          "modelId": "qwen3-8b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 65536,
+          "overheadGb": 0.86,
+          "totalGbAt64k": 10.88,
+          "totalGbAtAutoCtx": 10.88,
+          "estDecodeTokS": 25.8,
+          "codingScore": 64.2,
+          "isPareto": true,
+          "hasVerifiedBenchmark": true
+        },
+        {
+          "modelId": "qwen3-4b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 65536,
+          "overheadGb": 0.86,
+          "totalGbAt64k": 8.48,
+          "totalGbAtAutoCtx": 8.48,
+          "estDecodeTokS": 34,
+          "codingScore": 54,
+          "isPareto": true,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen25-coder-7b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.82,
+          "totalGbAt64k": 7.38,
+          "totalGbAtAutoCtx": 9.35,
+          "estDecodeTokS": 22.6,
+          "codingScore": 61.5,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "llama-3-1-8b",
+          "recommendedRecipeId": "mlx-4bit",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 65536,
+          "overheadGb": 0.85,
+          "totalGbAt64k": 10.22,
+          "totalGbAtAutoCtx": 10.22,
+          "estDecodeTokS": 20.4,
+          "codingScore": 56.8,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        }
+      ]
+    },
+    "nvidia-a100-sxm4-80g": {
+      "skuId": "nvidia-a100-sxm4-80g",
+      "gpuCount": 4,
+      "poolGb": 320,
+      "fitModels": [
+        {
+          "modelId": "qwen3-235b-a22b",
+          "recommendedRecipeId": "sglang-4bit",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 262144,
+          "overheadGb": 10.93,
+          "totalGbAt64k": 151.54,
+          "totalGbAtAutoCtx": 189.96,
+          "estDecodeTokS": 144.3,
+          "codingScore": 81.9,
+          "isPareto": true,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-5-35b-a3b",
+          "recommendedRecipeId": "sglang-fp8",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 1048576,
+          "overheadGb": 10.78,
+          "totalGbAt64k": 49.13,
+          "totalGbAtAutoCtx": 90,
+          "estDecodeTokS": 192.1,
+          "codingScore": 77.6,
+          "isPareto": true,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen25-coder-7b",
+          "recommendedRecipeId": "ollama-q4",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.82,
+          "totalGbAt64k": 7.58,
+          "totalGbAtAutoCtx": 9.55,
+          "estDecodeTokS": 250.5,
+          "codingScore": 61.5,
+          "isPareto": true,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "deepseek-r1-70b",
+          "recommendedRecipeId": "sglang-fp8",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 11.06,
+          "totalGbAt64k": 106.53,
+          "totalGbAtAutoCtx": 128.33,
+          "estDecodeTokS": 56.6,
+          "codingScore": 80.4,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-coder-30b-a3b",
+          "recommendedRecipeId": "sglang-fp8",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 1048576,
+          "overheadGb": 10.83,
+          "totalGbAt64k": 48.08,
+          "totalGbAtAutoCtx": 146.16,
+          "estDecodeTokS": 148,
+          "codingScore": 76.2,
+          "isPareto": false,
+          "hasVerifiedBenchmark": true
+        },
+        {
+          "modelId": "qwen25-coder-32b",
+          "recommendedRecipeId": "sglang-fp8",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 11,
+          "totalGbAt64k": 60.97,
+          "totalGbAtAutoCtx": 78.41,
+          "estDecodeTokS": 92.8,
+          "codingScore": 74.8,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "llama-4-scout-17b-16e",
+          "recommendedRecipeId": "vllm-fp8",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 1048576,
+          "overheadGb": 10.8,
+          "totalGbAt64k": 124.23,
+          "totalGbAtAutoCtx": 173.28,
+          "estDecodeTokS": 126.4,
+          "codingScore": 74.5,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "glm-4-32b-coder",
+          "recommendedRecipeId": "sglang-4bit",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 10.86,
+          "totalGbAt64k": 38.25,
+          "totalGbAtAutoCtx": 46.56,
+          "estDecodeTokS": 128.7,
+          "codingScore": 74.1,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "devstral-small-24b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 5.53,
+          "totalGbAt64k": 30.77,
+          "totalGbAtAutoCtx": 41.67,
+          "estDecodeTokS": 142.1,
+          "codingScore": 73.6,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-14b",
+          "recommendedRecipeId": "sglang-fp8",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 5.53,
+          "totalGbAt64k": 31.47,
+          "totalGbAtAutoCtx": 42.37,
+          "estDecodeTokS": 133.8,
+          "codingScore": 71.2,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "gemma-3-12b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 5.44,
+          "totalGbAt64k": 17.47,
+          "totalGbAtAutoCtx": 21.83,
+          "estDecodeTokS": 169.7,
+          "codingScore": 68.5,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-8b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 5.51,
+          "totalGbAt64k": 20.18,
+          "totalGbAtAutoCtx": 29.99,
+          "estDecodeTokS": 179.4,
+          "codingScore": 64.2,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        }
+      ]
+    },
+    "nvidia-rtx-3090-24g": {
+      "skuId": "nvidia-rtx-3090-24g",
+      "gpuCount": 1,
+      "poolGb": 24,
+      "fitModels": [
+        {
+          "modelId": "qwen3-coder-30b-a3b",
+          "recommendedRecipeId": "llamacpp-q4km",
+          "kvDtype": "q8",
+          "fitLevel": "tight",
+          "safeAutoContextTokens": 65536,
+          "overheadGb": 0.81,
+          "totalGbAt64k": 21.8,
+          "totalGbAtAutoCtx": 21.8,
+          "estDecodeTokS": 66,
+          "codingScore": 76.2,
+          "isPareto": true,
+          "hasVerifiedBenchmark": true
+        },
+        {
+          "modelId": "gemma-3-12b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 2.22,
+          "totalGbAt64k": 14.25,
+          "totalGbAtAutoCtx": 18.61,
+          "estDecodeTokS": 69.2,
+          "codingScore": 68.5,
+          "isPareto": true,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-8b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp16",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 65536,
+          "overheadGb": 2.29,
+          "totalGbAt64k": 16.96,
+          "totalGbAtAutoCtx": 16.96,
+          "estDecodeTokS": 85.6,
+          "codingScore": 64.2,
+          "isPareto": true,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen25-coder-7b",
+          "recommendedRecipeId": "ollama-q4",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.82,
+          "totalGbAt64k": 7.58,
+          "totalGbAtAutoCtx": 9.55,
+          "estDecodeTokS": 99,
+          "codingScore": 61.5,
+          "isPareto": true,
+          "hasVerifiedBenchmark": false
+        }
+      ]
+    },
+    "nvidia-rtx-4090-24g": {
+      "skuId": "nvidia-rtx-4090-24g",
+      "gpuCount": 1,
+      "poolGb": 24,
+      "fitModels": [
+        {
+          "modelId": "qwen3-coder-30b-a3b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp8",
+          "fitLevel": "tight",
+          "safeAutoContextTokens": 65536,
+          "overheadGb": 2.15,
+          "totalGbAt64k": 21.8,
+          "totalGbAtAutoCtx": 21.8,
+          "estDecodeTokS": 102,
+          "codingScore": 76.2,
+          "isPareto": true,
+          "hasVerifiedBenchmark": true
+        },
+        {
+          "modelId": "qwen25-coder-7b",
+          "recommendedRecipeId": "ollama-q4",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.82,
+          "totalGbAt64k": 7.58,
+          "totalGbAtAutoCtx": 9.55,
+          "estDecodeTokS": 104.1,
+          "codingScore": 61.5,
+          "isPareto": true,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "gemma-3-12b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 2.18,
+          "totalGbAt64k": 11.99,
+          "totalGbAtAutoCtx": 14.26,
+          "estDecodeTokS": 76.5,
+          "codingScore": 68.5,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-8b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 2.22,
+          "totalGbAt64k": 12.25,
+          "totalGbAtAutoCtx": 17.35,
+          "estDecodeTokS": 97.3,
+          "codingScore": 64.2,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        }
+      ]
+    },
+    "nvidia-rtx-5090-32g": {
+      "skuId": "nvidia-rtx-5090-32g",
+      "gpuCount": 1,
+      "poolGb": 32,
+      "fitModels": [
+        {
+          "modelId": "qwen3-coder-30b-a3b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 2.2,
+          "totalGbAt64k": 23.15,
+          "totalGbAtAutoCtx": 26.55,
+          "estDecodeTokS": 172,
+          "codingScore": 76.2,
+          "isPareto": true,
+          "hasVerifiedBenchmark": true
+        },
+        {
+          "modelId": "glm-4-32b-coder",
+          "recommendedRecipeId": "sglang-4bit",
+          "kvDtype": "fp8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 2.18,
+          "totalGbAt64k": 23.51,
+          "totalGbAtAutoCtx": 25.67,
+          "estDecodeTokS": 58.7,
+          "codingScore": 74.1,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "devstral-small-24b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 2.23,
+          "totalGbAt64k": 22.31,
+          "totalGbAtAutoCtx": 27.98,
+          "estDecodeTokS": 72.5,
+          "codingScore": 73.6,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-14b",
+          "recommendedRecipeId": "sglang-fp8",
+          "kvDtype": "fp8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 2.23,
+          "totalGbAt64k": 23.01,
+          "totalGbAtAutoCtx": 28.68,
+          "estDecodeTokS": 63.4,
+          "codingScore": 71.2,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "gemma-3-12b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 2.18,
+          "totalGbAt64k": 11.99,
+          "totalGbAtAutoCtx": 14.26,
+          "estDecodeTokS": 114.3,
+          "codingScore": 68.5,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen3-8b",
+          "recommendedRecipeId": "vllm-4bit",
+          "kvDtype": "fp8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 2.22,
+          "totalGbAt64k": 12.25,
+          "totalGbAtAutoCtx": 17.35,
+          "estDecodeTokS": 139.2,
+          "codingScore": 64.2,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        },
+        {
+          "modelId": "qwen25-coder-7b",
+          "recommendedRecipeId": "ollama-q4",
+          "kvDtype": "q8",
+          "fitLevel": "comfortable",
+          "safeAutoContextTokens": 131072,
+          "overheadGb": 0.82,
+          "totalGbAt64k": 7.58,
+          "totalGbAtAutoCtx": 9.55,
+          "estDecodeTokS": 146.9,
+          "codingScore": 61.5,
+          "isPareto": false,
+          "hasVerifiedBenchmark": false
+        }
+      ]
+    }
+  }
+}

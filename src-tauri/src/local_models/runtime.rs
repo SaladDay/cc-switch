@@ -4,6 +4,7 @@ use process_wrap::tokio::{KillOnDrop, TokioChildWrapper, TokioCommandWrap};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
+use std::num::NonZeroU8;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,13 +17,24 @@ use super::discovery::{
     build_no_proxy_client, discover_services, load_persisted_services, probe_ollama,
     remove_persisted_service, upsert_persisted_service, PersistedServiceRecord,
 };
-use super::domain::{ContextTokens, ServedName, SourceId, MIN_CODING_CONTEXT_TOKENS};
-use super::hardware::probe_local_device;
+use super::domain::{
+    estimate_vram, select_free_gpus, ContextTokens, EngineRuntimeClass, GpuSlot, KvDtype,
+    ServedName, SourceId, GIB_BYTES, MIN_CODING_CONTEXT_TOKENS,
+};
+use super::engine_installer::ensure_local_engine_ready;
+use super::hardware::{load_nodes_state, probe_local_device, probe_ssh_device};
 use super::provider_upsert::apply_bindings_for_service;
+use super::ssh_deploy::{
+    container_name_for_source, launch_remote_docker_container, open_ssh_tunnel,
+    probe_remote_free_port, probe_remote_hf_cache_dir, read_remote_container_logs_tail,
+    remote_container_state, remove_remote_managed_container, start_remote_managed_container,
+    stop_remote_managed_container, RemoteDockerLaunchSpec,
+};
 use super::types::{
     DeployProgressEvent, DeployRequest, DeployStartResponse, DeployStage, LocalEngine,
     LocalServiceDto, ServiceStatus, UpgradeContextResult,
 };
+use super::CancellationToken;
 
 pub const DEPLOY_PROGRESS_EVENT: &str = "local-models://deploy-progress";
 const DEFAULT_OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434";
@@ -30,6 +42,9 @@ const DEFAULT_OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434";
 struct RunningChild {
     source_id: String,
     keep_alive: bool,
+    is_remote: bool,
+    ssh_target: Option<String>,
+    remote_container_name: Option<String>,
     child: Box<dyn TokioChildWrapper>,
 }
 
@@ -156,7 +171,6 @@ impl LocalRuntimeManager {
         let client = build_no_proxy_client(Duration::from_secs(120));
         let create_url = format!("{}/api/create", endpoint_url.trim_end_matches('/'));
 
-        // Ollama >= 0.5 supports {"model", "from", "parameters": {"num_ctx": ...}}.
         let primary_payload = serde_json::json!({
             "model": new_served_name,
             "from": served_name,
@@ -234,7 +248,13 @@ impl LocalRuntimeManager {
         } else {
             recipe.artifact.repo.clone()
         };
-        let source_id = SourceId::from_parts(recipe.engine, "local", &served_name)
+        let is_remote = req.device_id != "local";
+        let host_slug = if is_remote {
+            req.device_id.as_str()
+        } else {
+            "local"
+        };
+        let source_id = SourceId::from_parts(recipe.engine, host_slug, &served_name)
             .as_str()
             .to_string();
 
@@ -266,8 +286,8 @@ impl LocalRuntimeManager {
         };
         let ret_job_id = job_id.clone();
         let ret_source_id = source_id.clone();
+        let model_clone = model.clone();
         let model_id = model.model_id.clone();
-        let display_name = model.display_name.clone();
         let recipe_clone = recipe.clone();
         let cancel_status_rx = cancel_rx.clone();
 
@@ -278,18 +298,22 @@ impl LocalRuntimeManager {
             };
 
             let outcome = mgr
-                .execute_deploy_job(
+                .execute_deploy_job(DeployJobContext {
                     state,
-                    app_handle.clone(),
-                    job_id.clone(),
+                    app_handle: app_handle.clone(),
+                    job_id: job_id.clone(),
                     req,
-                    model_id.clone(),
-                    display_name,
-                    recipe_clone.clone(),
+                    target_ctx: recipe_clone
+                        .context_policy
+                        .min_tokens
+                        .max(MIN_CODING_CONTEXT_TOKENS),
+                    model: model_clone,
+                    recipe: recipe_clone.clone(),
                     served_name,
-                    source_id.clone(),
+                    source_id: source_id.clone(),
+                    cancel: CancellationToken::from_watch(cancel_rx.clone()),
                     cancel_rx,
-                )
+                })
                 .await;
 
             mgr.deploy_cancels.lock().await.remove(&job_id);
@@ -352,49 +376,102 @@ impl LocalRuntimeManager {
             Ok(false)
         }
     }
+}
 
-    #[allow(clippy::too_many_arguments)]
-    async fn execute_deploy_job(
-        &self,
-        state: AppState,
-        app_handle: Option<AppHandle>,
-        job_id: String,
-        req: DeployRequest,
-        model_id: String,
-        display_name: String,
-        recipe: super::catalog::CatalogRecipe,
-        served_name: String,
-        source_id: String,
-        mut cancel_rx: watch::Receiver<bool>,
-    ) -> Result<(), AppError> {
-        let make_ev =
-            |stage: DeployStage, pct: Option<f64>, msg: Option<&str>| DeployProgressEvent {
-                job_id: job_id.clone(),
-                model_id: model_id.clone(),
-                recipe_id: recipe.recipe_id.clone(),
-                engine: recipe.engine,
-                source_id: source_id.clone(),
+struct DeployJobContext {
+    state: AppState,
+    app_handle: Option<AppHandle>,
+    job_id: String,
+    req: DeployRequest,
+    model: super::catalog::CatalogModel,
+    recipe: super::catalog::CatalogRecipe,
+    served_name: String,
+    source_id: String,
+    target_ctx: u32,
+    cancel: CancellationToken,
+    cancel_rx: watch::Receiver<bool>,
+}
+
+impl DeployJobContext {
+    fn emit(&self, stage: DeployStage, pct: Option<f64>, msg: Option<&str>) {
+        emit_progress(
+            &self.app_handle,
+            &DeployProgressEvent {
+                job_id: self.job_id.clone(),
+                model_id: self.model.model_id.clone(),
+                recipe_id: self.recipe.recipe_id.clone(),
+                engine: self.recipe.engine,
+                source_id: self.source_id.clone(),
                 stage,
                 progress_pct: pct,
                 message: msg.map(str::to_string),
                 error: None,
-            };
-
-        emit_progress(
-            &app_handle,
-            &make_ev(DeployStage::Preparing, Some(2.0), Some("Checking local runtime")),
+            },
         );
-        if *cancel_rx.borrow() {
+    }
+}
+
+impl LocalRuntimeManager {
+    async fn execute_deploy_job(&self, mut ctx: DeployJobContext) -> Result<(), AppError> {
+        ctx.emit(DeployStage::Preparing, Some(2.0), Some("Checking runtime"));
+        if ctx.cancel.is_cancelled() {
             return Err(AppError::Message("Deploy cancelled by user".into()));
         }
 
-        let target_ctx = recipe
-            .context_policy
-            .min_tokens
-            .max(MIN_CODING_CONTEXT_TOKENS);
+        let (endpoint_url, is_remote, ssh_target_out, gpu_indices_out) =
+            if ctx.req.device_id != "local" {
+                let (ep, target, gpus) = self.deploy_remote_ssh(&mut ctx).await?;
+                (ep, true, Some(target), gpus)
+            } else {
+                let ep = self.deploy_local(&mut ctx).await?;
+                (ep, false, None, Vec::new())
+            };
 
-        let endpoint_url = match recipe.engine {
+        if !ctx.req.bind_tools.is_empty() {
+            ctx.emit(
+                DeployStage::Verifying,
+                Some(96.0),
+                Some("Binding selected coding tools"),
+            );
+            let svc = LocalServiceDto {
+                source_id: ctx.source_id,
+                device_id: ctx.req.device_id,
+                display_name: ctx.model.display_name,
+                served_name: ctx.served_name,
+                model_id: Some(ctx.model.model_id),
+                engine: ctx.recipe.engine,
+                engine_version: None,
+                status: ServiceStatus::Running,
+                endpoint_url,
+                effective_context: ctx.target_ctx,
+                needs_context_upgrade: false,
+                measured_tok_s: None,
+                weight_gb: ctx.recipe.artifact.weight_gb,
+                managed: true,
+                keep_alive: ctx.req.keep_alive,
+                removable: true,
+                supports_anthropic: ctx.recipe.engine.supports_anthropic(),
+                is_remote,
+                ssh_target: ssh_target_out,
+                gpu_indices: gpu_indices_out,
+                bound_tools: Vec::new(),
+            };
+            apply_bindings_for_service(&ctx.state, &svc, &ctx.req.bind_tools)?;
+        }
+
+        Ok(())
+    }
+
+    async fn deploy_local(&self, ctx: &mut DeployJobContext) -> Result<String, AppError> {
+        match ctx.recipe.engine {
             LocalEngine::Ollama => {
+                if self.ollama_base_url == DEFAULT_OLLAMA_BASE_URL {
+                    ensure_local_engine_ready(LocalEngine::Ollama, &ctx.cancel, |pct, msg| {
+                        ctx.emit(DeployStage::InstallingEngine, pct, Some(msg));
+                    })
+                    .await?;
+                }
+
                 let ollama_url = self.ollama_base_url.trim_end_matches('/').to_string();
                 let client = build_no_proxy_client(Duration::from_secs(3600));
                 if client
@@ -408,19 +485,16 @@ impl LocalRuntimeManager {
                     )));
                 }
 
-                emit_progress(
-                    &app_handle,
-                    &make_ev(
-                        DeployStage::Downloading,
-                        Some(5.0),
-                        Some(&format!("Pulling {}", recipe.artifact.repo)),
-                    ),
+                ctx.emit(
+                    DeployStage::Downloading,
+                    Some(5.0),
+                    Some(&format!("Pulling {}", ctx.recipe.artifact.repo)),
                 );
 
                 let mut resp = client
                     .post(format!("{ollama_url}/api/pull"))
                     .json(&serde_json::json!({
-                        "model": recipe.artifact.repo,
+                        "model": ctx.recipe.artifact.repo,
                         "stream": true
                     }))
                     .send()
@@ -435,8 +509,8 @@ impl LocalRuntimeManager {
                 let mut buf = Vec::new();
                 loop {
                     tokio::select! {
-                        changed = cancel_rx.changed() => {
-                            if changed.is_ok() && *cancel_rx.borrow() {
+                        changed = ctx.cancel_rx.changed() => {
+                            if changed.is_ok() && *ctx.cancel_rx.borrow() {
                                 return Err(AppError::Message("Deploy cancelled by user".into()));
                             }
                         }
@@ -461,13 +535,10 @@ impl LocalRuntimeManager {
                                                 }
                                                 _ => None,
                                             };
-                                            emit_progress(
-                                                &app_handle,
-                                                &make_ev(
-                                                    DeployStage::Downloading,
-                                                    pct,
-                                                    parsed.status.as_deref(),
-                                                ),
+                                            ctx.emit(
+                                                DeployStage::Downloading,
+                                                pct,
+                                                parsed.status.as_deref(),
                                             );
                                         }
                                     }
@@ -479,131 +550,318 @@ impl LocalRuntimeManager {
                     }
                 }
 
-                if *cancel_rx.borrow() {
+                if ctx.cancel.is_cancelled() {
                     return Err(AppError::Message("Deploy cancelled by user".into()));
                 }
 
-                emit_progress(
-                    &app_handle,
-                    &make_ev(
-                        DeployStage::Configuring,
-                        Some(88.0),
-                        Some("Configuring coding context window"),
-                    ),
+                ctx.emit(
+                    DeployStage::Configuring,
+                    Some(88.0),
+                    Some("Configuring coding context window"),
                 );
                 let upgraded = self
-                    .upgrade_ollama_context(&ollama_url, &recipe.artifact.repo, target_ctx)
+                    .upgrade_ollama_context(&ollama_url, &ctx.recipe.artifact.repo, ctx.target_ctx)
                     .await?;
                 upsert_persisted_service(PersistedServiceRecord {
                     source_id: upgraded.new_source_id,
-                    device_id: req.device_id.clone(),
-                    display_name: display_name.clone(),
+                    device_id: ctx.req.device_id.clone(),
+                    display_name: ctx.model.display_name.clone(),
                     served_name: upgraded.new_served_name,
-                    model_id: Some(model_id.clone()),
+                    model_id: Some(ctx.model.model_id.clone()),
                     engine: LocalEngine::Ollama,
                     endpoint_url: ollama_url.clone(),
                     effective_context: upgraded.effective_context,
-                    weight_gb: recipe.artifact.weight_gb,
+                    weight_gb: ctx.recipe.artifact.weight_gb,
                     managed: true,
                     keep_alive: true,
-                    recipe_id: Some(recipe.recipe_id.clone()),
+                    recipe_id: Some(ctx.recipe.recipe_id.clone()),
+                    is_remote: false,
+                    ssh_target: None,
+                    remote_container_name: None,
+                    remote_port: None,
+                    gpu_indices: Vec::new(),
                 })?;
-                ollama_url
+                Ok(ollama_url)
             }
             LocalEngine::Mlx | LocalEngine::LlamaCpp => {
-                let port = allocate_loopback_port(if recipe.engine == LocalEngine::Mlx {
+                ensure_local_engine_ready(ctx.recipe.engine, &ctx.cancel, |pct, msg| {
+                    ctx.emit(DeployStage::InstallingEngine, pct, Some(msg));
+                })
+                .await?;
+
+                let port = allocate_loopback_port(if ctx.recipe.engine == LocalEngine::Mlx {
                     47100
                 } else {
                     48100
                 })?;
                 let endpoint_url = format!("http://127.0.0.1:{port}");
-                emit_progress(
-                    &app_handle,
-                    &make_ev(
-                        DeployStage::Starting,
-                        Some(60.0),
-                        Some(&format!("Starting {} runtime", recipe.engine.as_str())),
-                    ),
+                ctx.emit(
+                    DeployStage::Starting,
+                    Some(60.0),
+                    Some(&format!("Starting {} runtime", ctx.recipe.engine.as_str())),
                 );
 
                 self.spawn_managed_runtime(
-                    &source_id,
-                    recipe.engine,
-                    &recipe.artifact.repo,
+                    &ctx.source_id,
+                    ctx.recipe.engine,
+                    &ctx.recipe.artifact.repo,
                     port,
-                    target_ctx,
-                    req.keep_alive,
+                    ctx.target_ctx,
+                    ctx.req.keep_alive,
                 )
                 .await?;
 
-                emit_progress(
-                    &app_handle,
-                    &make_ev(
-                        DeployStage::Verifying,
-                        Some(90.0),
-                        Some("Waiting for health check"),
-                    ),
+                ctx.emit(
+                    DeployStage::Verifying,
+                    Some(90.0),
+                    Some("Waiting for health check"),
                 );
-                self.wait_for_openai_health(&endpoint_url, &mut cancel_rx)
-                    .await?;
+                if let Err(err) = self
+                    .wait_for_openai_health(&endpoint_url, &mut ctx.cancel_rx, 90)
+                    .await
+                {
+                    let _ = self.stop_service(&ctx.source_id).await;
+                    return Err(err);
+                }
 
                 upsert_persisted_service(PersistedServiceRecord {
-                    source_id: source_id.clone(),
-                    device_id: req.device_id.clone(),
-                    display_name: display_name.clone(),
-                    served_name: served_name.clone(),
-                    model_id: Some(model_id.clone()),
-                    engine: recipe.engine,
+                    source_id: ctx.source_id.clone(),
+                    device_id: ctx.req.device_id.clone(),
+                    display_name: ctx.model.display_name.clone(),
+                    served_name: ctx.served_name.clone(),
+                    model_id: Some(ctx.model.model_id.clone()),
+                    engine: ctx.recipe.engine,
                     endpoint_url: endpoint_url.clone(),
-                    effective_context: target_ctx,
-                    weight_gb: recipe.artifact.weight_gb,
+                    effective_context: ctx.target_ctx,
+                    weight_gb: ctx.recipe.artifact.weight_gb,
                     managed: true,
-                    keep_alive: req.keep_alive,
-                    recipe_id: Some(recipe.recipe_id.clone()),
+                    keep_alive: ctx.req.keep_alive,
+                    recipe_id: Some(ctx.recipe.recipe_id.clone()),
+                    is_remote: false,
+                    ssh_target: None,
+                    remote_container_name: None,
+                    remote_port: None,
+                    gpu_indices: Vec::new(),
                 })?;
-                endpoint_url
+                Ok(endpoint_url)
             }
-            other => {
-                return Err(AppError::InvalidInput(format!(
-                    "One-click local deploy supports ollama/mlx/llama_cpp in M1; got '{}'",
-                    other.as_str()
-                )));
-            }
-        };
+            other => Err(AppError::InvalidInput(format!(
+                "Local desktop deploy supports ollama/mlx/llama_cpp; '{}' requires an SSH Linux NVIDIA GPU host",
+                other.as_str()
+            ))),
+        }
+    }
 
-        if !req.bind_tools.is_empty() {
-            emit_progress(
-                &app_handle,
-                &make_ev(
-                    DeployStage::Verifying,
-                    Some(96.0),
-                    Some("Binding selected coding tools"),
-                ),
-            );
-            let svc = LocalServiceDto {
-                source_id,
-                device_id: req.device_id,
-                display_name,
-                served_name,
-                model_id: Some(model_id),
-                engine: recipe.engine,
-                engine_version: None,
-                status: ServiceStatus::Running,
-                endpoint_url,
-                effective_context: target_ctx,
-                needs_context_upgrade: false,
-                measured_tok_s: None,
-                weight_gb: recipe.artifact.weight_gb,
-                managed: true,
-                keep_alive: req.keep_alive,
-                removable: true,
-                supports_anthropic: recipe.engine.supports_anthropic(),
-                bound_tools: Vec::new(),
-            };
-            apply_bindings_for_service(&state, &svc, &req.bind_tools)?;
+    async fn deploy_remote_ssh(
+        &self,
+        ctx: &mut DeployJobContext,
+    ) -> Result<(String, String, Vec<u32>), AppError> {
+        if !matches!(ctx.recipe.engine, LocalEngine::Sglang | LocalEngine::Vllm) {
+            return Err(AppError::InvalidInput(format!(
+                "Remote SSH GPU deployment supports sglang and vllm; got '{}'",
+                ctx.recipe.engine.as_str()
+            )));
         }
 
-        Ok(())
+        let nodes_state = load_nodes_state();
+        let ssh_node = nodes_state
+            .ssh_nodes
+            .into_iter()
+            .find(|n| n.device_id == ctx.req.device_id)
+            .ok_or_else(|| {
+                AppError::InvalidInput(format!("Unknown SSH device '{}'", ctx.req.device_id))
+            })?;
+        let ssh_target = ssh_node.target.clone();
+        let ssh_display = ssh_node.display_name.clone();
+        let dev_id = ctx.req.device_id.clone();
+
+        ctx.emit(
+            DeployStage::Preparing,
+            Some(10.0),
+            Some("Probing remote GPU availability"),
+        );
+        let probe_target = ssh_target.clone();
+        let remote_dev = tokio::task::spawn_blocking(move || {
+            probe_ssh_device(&dev_id, &probe_target, Some(&ssh_display))
+        })
+        .await
+        .map_err(|e| AppError::Message(format!("Remote GPU probe task failed: {e}")))??;
+
+        if remote_dev.gpus.is_empty() {
+            return Err(AppError::Message(format!(
+                "No NVIDIA GPUs detected on SSH host '{ssh_target}'"
+            )));
+        }
+        let engine_ready = remote_dev
+            .engines
+            .iter()
+            .any(|e| e.engine == ctx.recipe.engine && e.installed);
+        if !engine_ready {
+            return Err(AppError::Message(format!(
+                "Docker + NVIDIA runtime is required on '{ssh_target}' to deploy {}",
+                ctx.recipe.engine.as_str()
+            )));
+        }
+
+        let gpu_slots: Vec<GpuSlot> = remote_dev
+            .gpus
+            .iter()
+            .map(|g| GpuSlot {
+                index: g.index,
+                total_vram_gb: g.total_vram_gb,
+                free_vram_gb: g.free_vram_gb,
+                in_use_by_external: g.in_use_by_external,
+            })
+            .collect();
+        let kv_dtype = ctx
+            .recipe
+            .context_policy
+            .preferred_kv_dtypes
+            .first()
+            .map(|s| KvDtype::from_str_loose(s))
+            .unwrap_or(KvDtype::Q8);
+        let weight_bytes = (ctx.recipe.artifact.weight_gb * (GIB_BYTES as f64)).round() as u64;
+        let ctx_tok = ContextTokens::new(ctx.target_ctx).unwrap_or(ContextTokens::K64);
+        let est = estimate_vram(
+            weight_bytes,
+            ctx.model.kv_arch(),
+            ctx_tok,
+            kv_dtype,
+            NonZeroU8::MIN,
+            EngineRuntimeClass::CudaPaged,
+            1,
+            u64::MAX,
+        );
+        let required_vram_gb = ((est.total_bytes as f64 / GIB_BYTES as f64) * 10.0).ceil() / 10.0;
+        let gpu_indices = select_free_gpus(&gpu_slots, required_vram_gb)?;
+
+        if ctx.cancel.is_cancelled() {
+            return Err(AppError::Message("Deploy cancelled by user".into()));
+        }
+
+        ctx.emit(
+            DeployStage::Configuring,
+            Some(25.0),
+            Some(&format!(
+                "Scheduled GPUs {:?}; allocating remote loopback port",
+                gpu_indices
+            )),
+        );
+
+        let local_port = allocate_loopback_port(if ctx.recipe.engine == LocalEngine::Sglang {
+            30000
+        } else {
+            49100
+        })?;
+        let remote_port = probe_remote_free_port(&ssh_target).await?;
+        let hf_cache_host_dir = probe_remote_hf_cache_dir(&ssh_target)
+            .await
+            .unwrap_or(None);
+        let container_name = container_name_for_source(&ctx.source_id);
+
+        ctx.emit(
+            DeployStage::Starting,
+            Some(45.0),
+            Some(&format!(
+                "Launching {} container on {ssh_target}",
+                ctx.recipe.engine.as_str()
+            )),
+        );
+
+        let launch_spec = RemoteDockerLaunchSpec {
+            source_id: ctx.source_id.clone(),
+            engine: ctx.recipe.engine,
+            model_repo: ctx.recipe.artifact.repo.clone(),
+            container_name: container_name.clone(),
+            remote_port,
+            context_tokens: ctx.target_ctx,
+            gpu_indices: gpu_indices.clone(),
+            hf_cache_host_dir,
+            launch_template: ctx.recipe.launch_template.clone(),
+        };
+        launch_remote_docker_container(&ssh_target, &launch_spec, &ctx.cancel).await?;
+
+        let tunnel_child =
+            match open_ssh_tunnel(&ssh_target, local_port, remote_port, &ctx.cancel).await {
+                Ok(child) => child,
+                Err(err) => {
+                    let _ = remove_remote_managed_container(&ssh_target, &container_name).await;
+                    return Err(err);
+                }
+            };
+
+        {
+            let mut guard = self.children.lock().await;
+            if let Some(mut old) = guard.remove(&ctx.source_id) {
+                let _ = old.child.start_kill();
+            }
+            guard.insert(
+                ctx.source_id.clone(),
+                RunningChild {
+                    source_id: ctx.source_id.clone(),
+                    keep_alive: ctx.req.keep_alive,
+                    is_remote: true,
+                    ssh_target: Some(ssh_target.clone()),
+                    remote_container_name: Some(container_name.clone()),
+                    child: tunnel_child,
+                },
+            );
+        }
+
+        let endpoint_url = format!("http://127.0.0.1:{local_port}");
+        ctx.emit(
+            DeployStage::Verifying,
+            Some(75.0),
+            Some("Waiting for remote model server health check"),
+        );
+
+        if let Err(err) = self
+            .wait_for_remote_openai_health(
+                &endpoint_url,
+                &ssh_target,
+                &container_name,
+                &mut ctx.cancel_rx,
+            )
+            .await
+        {
+            let _ = self.kill_child_only(&ctx.source_id).await;
+            let _ = remove_remote_managed_container(&ssh_target, &container_name).await;
+            return Err(err);
+        }
+
+        upsert_persisted_service(PersistedServiceRecord {
+            source_id: ctx.source_id.clone(),
+            device_id: ctx.req.device_id.clone(),
+            display_name: ctx.model.display_name.clone(),
+            served_name: ctx.recipe.artifact.repo.clone(),
+            model_id: Some(ctx.model.model_id.clone()),
+            engine: ctx.recipe.engine,
+            endpoint_url: endpoint_url.clone(),
+            effective_context: ctx.target_ctx,
+            weight_gb: ctx.recipe.artifact.weight_gb,
+            managed: true,
+            keep_alive: ctx.req.keep_alive,
+            recipe_id: Some(ctx.recipe.recipe_id.clone()),
+            is_remote: true,
+            ssh_target: Some(ssh_target.clone()),
+            remote_container_name: Some(container_name),
+            remote_port: Some(remote_port),
+            gpu_indices: gpu_indices.clone(),
+        })?;
+
+        Ok((endpoint_url, ssh_target, gpu_indices))
+    }
+
+    async fn kill_child_only(&self, source_id: &str) {
+        let mut guard = self.children.lock().await;
+        if let Some(mut running) = guard.remove(source_id) {
+            let _ = running.child.start_kill();
+            let _ = tokio::time::timeout(
+                Duration::from_secs(3),
+                Box::into_pin(running.child.wait()),
+            )
+            .await;
+        }
     }
 
     async fn spawn_managed_runtime(
@@ -628,7 +886,10 @@ impl LocalRuntimeManager {
                     .ok_or_else(|| {
                         AppError::Message("mlx_lm runtime is not installed on this device".into())
                     })?;
-                let mut c = if exe.ends_with("python3") {
+                let mut c = if exe.ends_with("python3")
+                    || exe.ends_with("python.exe")
+                    || exe.ends_with("python")
+                {
                     let mut py = tokio::process::Command::new(exe);
                     py.args(["-m", "mlx_lm.server"]);
                     py
@@ -712,6 +973,9 @@ impl LocalRuntimeManager {
             RunningChild {
                 source_id: source_id.to_string(),
                 keep_alive,
+                is_remote: false,
+                ssh_target: None,
+                remote_container_name: None,
                 child,
             },
         );
@@ -722,10 +986,11 @@ impl LocalRuntimeManager {
         &self,
         endpoint_url: &str,
         cancel_rx: &mut watch::Receiver<bool>,
+        max_attempts: u32,
     ) -> Result<(), AppError> {
         let client = build_no_proxy_client(Duration::from_secs(2));
         let health_url = format!("{endpoint_url}/v1/models");
-        for _ in 0..90 {
+        for _ in 0..max_attempts {
             if *cancel_rx.borrow() {
                 return Err(AppError::Message("Deploy cancelled by user".into()));
             }
@@ -748,13 +1013,123 @@ impl LocalRuntimeManager {
         )))
     }
 
+    async fn wait_for_remote_openai_health(
+        &self,
+        endpoint_url: &str,
+        ssh_target: &str,
+        container_name: &str,
+        cancel_rx: &mut watch::Receiver<bool>,
+    ) -> Result<(), AppError> {
+        let client = build_no_proxy_client(Duration::from_secs(2));
+        let health_url = format!("{endpoint_url}/v1/models");
+        for attempt in 0..300_u32 {
+            if *cancel_rx.borrow() {
+                return Err(AppError::Message("Deploy cancelled by user".into()));
+            }
+            if let Ok(resp) = client.get(&health_url).send().await {
+                if resp.status().is_success() {
+                    return Ok(());
+                }
+            }
+            if attempt > 0 && attempt % 5 == 0 {
+                if let Ok(state_opt) = remote_container_state(ssh_target, container_name).await {
+                    let exited = match state_opt.as_deref() {
+                        Some("running") | Some("created") => false,
+                        _ => true,
+                    };
+                    if exited {
+                        let logs = read_remote_container_logs_tail(ssh_target, container_name).await;
+                        return Err(AppError::Message(if logs.is_empty() {
+                            format!(
+                                "Remote container '{container_name}' exited before becoming ready (state: {:?})",
+                                state_opt
+                            )
+                        } else {
+                            format!(
+                                "Remote container '{container_name}' exited before becoming ready: {logs}"
+                            )
+                        }));
+                    }
+                }
+            }
+            tokio::select! {
+                _ = cancel_rx.changed() => {
+                    if *cancel_rx.borrow() {
+                        return Err(AppError::Message("Deploy cancelled by user".into()));
+                    }
+                }
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
+        }
+        Err(AppError::Message(format!(
+            "Timed out waiting for remote runtime health check at {health_url}"
+        )))
+    }
+
     pub async fn start_service(&self, source_id: &str) -> Result<(), AppError> {
         let records = load_persisted_services();
-        let Some(rec) = records.into_iter().find(|r| r.source_id == source_id) else {
+        let Some(mut rec) = records.into_iter().find(|r| r.source_id == source_id) else {
             return Err(AppError::InvalidInput(format!(
                 "No persisted managed configuration for service '{source_id}'"
             )));
         };
+
+        if rec.is_remote {
+            let ssh_target = rec.ssh_target.clone().ok_or_else(|| {
+                AppError::InvalidInput(format!(
+                    "Remote service '{source_id}' is missing ssh_target"
+                ))
+            })?;
+            let container_name = rec
+                .remote_container_name
+                .clone()
+                .unwrap_or_else(|| container_name_for_source(&rec.source_id));
+            let remote_port = rec.remote_port.ok_or_else(|| {
+                AppError::InvalidInput(format!(
+                    "Remote service '{source_id}' is missing remote_port"
+                ))
+            })?;
+
+            start_remote_managed_container(&ssh_target, &container_name).await?;
+
+            let preferred_port = super::domain::LoopbackUrl::parse(&rec.endpoint_url)
+                .map(|u| u.port().get())
+                .unwrap_or(30000);
+            let local_port = if TcpListener::bind(("127.0.0.1", preferred_port)).is_ok() {
+                preferred_port
+            } else {
+                let fresh_port = allocate_loopback_port(30000)?;
+                rec.endpoint_url = format!("http://127.0.0.1:{fresh_port}");
+                upsert_persisted_service(rec.clone())?;
+                fresh_port
+            };
+
+            let tunnel_child =
+                open_ssh_tunnel(&ssh_target, local_port, remote_port, &CancellationToken::never())
+                    .await?;
+            {
+                let mut guard = self.children.lock().await;
+                if let Some(mut old) = guard.remove(source_id) {
+                    let _ = old.child.start_kill();
+                }
+                guard.insert(
+                    source_id.to_string(),
+                    RunningChild {
+                        source_id: source_id.to_string(),
+                        keep_alive: rec.keep_alive,
+                        is_remote: true,
+                        ssh_target: Some(ssh_target),
+                        remote_container_name: Some(container_name),
+                        child: tunnel_child,
+                    },
+                );
+            }
+
+            let (_tx, mut rx) = watch::channel(false);
+            let endpoint_url = format!("http://127.0.0.1:{local_port}");
+            return self.wait_for_openai_health(&endpoint_url, &mut rx, 90).await;
+        }
+
         if rec.engine == LocalEngine::Ollama {
             return Ok(());
         }
@@ -773,19 +1148,42 @@ impl LocalRuntimeManager {
     }
 
     pub async fn stop_service(&self, source_id: &str) -> Result<(), AppError> {
-        let mut guard = self.children.lock().await;
-        if let Some(mut running) = guard.remove(source_id) {
+        let removed_child = {
+            let mut guard = self.children.lock().await;
+            guard.remove(source_id)
+        };
+        if let Some(mut running) = removed_child {
             let _ = running.child.start_kill();
             let _ = tokio::time::timeout(
                 Duration::from_secs(3),
                 Box::into_pin(running.child.wait()),
             )
             .await;
-            return Ok(());
+            if !running.is_remote {
+                return Ok(());
+            }
+            if let (Some(ssh_target), Some(container_name)) =
+                (&running.ssh_target, &running.remote_container_name)
+            {
+                return stop_remote_managed_container(ssh_target, container_name).await;
+            }
         }
-        drop(guard);
 
         let persisted = load_persisted_services();
+        if let Some(rec) = persisted.iter().find(|r| r.source_id == source_id) {
+            if rec.is_remote {
+                if let Some(ssh_target) = rec.ssh_target.as_deref() {
+                    let container_name = rec
+                        .remote_container_name
+                        .as_deref()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| container_name_for_source(&rec.source_id));
+                    return stop_remote_managed_container(ssh_target, &container_name).await;
+                }
+                return Ok(());
+            }
+        }
+
         let resolved = persisted
             .into_iter()
             .find(|r| r.source_id == source_id && r.engine == LocalEngine::Ollama)
@@ -841,11 +1239,15 @@ impl LocalRuntimeManager {
         source_id: &str,
         delete_weights: bool,
     ) -> Result<(), AppError> {
-        let _ = self.stop_service(source_id).await;
+        let persisted_rec = load_persisted_services()
+            .into_iter()
+            .find(|r| r.source_id == source_id);
+        self.kill_child_only(source_id).await;
+
         let services = discover_services(&state.db, "local").await?;
         if let Some(svc) = services.iter().find(|s| s.source_id == source_id) {
             let _ = apply_bindings_for_service(state, svc, &[]);
-            if delete_weights && svc.engine == LocalEngine::Ollama {
+            if delete_weights && !svc.is_remote && svc.engine == LocalEngine::Ollama {
                 let client = build_no_proxy_client(Duration::from_secs(10));
                 let del_url = format!("{}/api/delete", svc.endpoint_url.trim_end_matches('/'));
                 let _ = client
@@ -855,6 +1257,20 @@ impl LocalRuntimeManager {
                     .await;
             }
         }
+
+        if let Some(rec) = persisted_rec {
+            if rec.is_remote {
+                if let Some(ssh_target) = rec.ssh_target.as_deref() {
+                    let container_name = rec
+                        .remote_container_name
+                        .as_deref()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| container_name_for_source(&rec.source_id));
+                    remove_remote_managed_container(ssh_target, &container_name).await?;
+                }
+            }
+        }
+
         let _ = remove_persisted_service(source_id)?;
         Ok(())
     }
@@ -872,23 +1288,41 @@ impl LocalRuntimeManager {
     }
 
     pub async fn shutdown_non_keepalive(&self) {
-        let mut guard = self.children.lock().await;
-        let to_stop: Vec<String> = guard
-            .iter()
-            .filter_map(|(id, child)| (!child.keep_alive).then(|| id.clone()))
-            .collect();
-        for id in to_stop {
-            if let Some(mut running) = guard.remove(&id) {
-                log::info!(
-                    "Stopping non-keep-alive local model runtime: {}",
-                    running.source_id
-                );
-                let _ = running.child.start_kill();
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    Box::into_pin(running.child.wait()),
-                )
-                .await;
+        let mut stopped = Vec::new();
+        {
+            let mut guard = self.children.lock().await;
+            let to_stop: Vec<String> = guard
+                .iter()
+                .filter_map(|(id, child)| (!child.keep_alive).then(|| id.clone()))
+                .collect();
+            for id in to_stop {
+                if let Some(running) = guard.remove(&id) {
+                    stopped.push(running);
+                }
+            }
+        }
+
+        for mut running in stopped {
+            log::info!(
+                "Stopping non-keep-alive local model runtime: {}",
+                running.source_id
+            );
+            let _ = running.child.start_kill();
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                Box::into_pin(running.child.wait()),
+            )
+            .await;
+            if running.is_remote {
+                if let (Some(target), Some(container)) =
+                    (running.ssh_target.as_deref(), running.remote_container_name.as_deref())
+                {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        stop_remote_managed_container(target, container),
+                    )
+                    .await;
+                }
             }
         }
     }

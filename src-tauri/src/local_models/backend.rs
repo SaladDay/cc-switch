@@ -1,3 +1,6 @@
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
 use crate::error::AppError;
 use crate::store::AppState;
 use tauri::AppHandle;
@@ -10,45 +13,75 @@ use super::hardware::{
 };
 use super::provider_upsert::apply_bindings_for_service;
 use super::runtime::LocalRuntimeManager;
+use super::ssh_deploy::{
+    container_name_for_source, inspect_remote_managed_containers, RemoteContainerInfo,
+};
 use super::types::{
     BindToolsRequest, BindToolsResult, DeployRequest, DeployStartResponse, DeviceKind,
     DeviceNodeDto, HardwareVendor, LocalEngine, LocalModelsOverview, OsFamily,
-    RemoveServiceRequest, SshScanRequest, SshScanResult, UpgradeContextResult,
+    RemoveServiceRequest, ServiceStatus, SshScanRequest, SshScanResult, UpgradeContextResult,
 };
 
-#[allow(async_fn_in_trait)]
 pub trait LocalModelHostBackend: Send + Sync {
-    async fn get_overview(&self, state: &AppState) -> Result<LocalModelsOverview, AppError>;
-    async fn select_device(&self, device_id: &str) -> Result<(), AppError>;
-    async fn scan_ssh_device(&self, req: SshScanRequest) -> Result<SshScanResult, AppError>;
-    async fn add_ssh_device(&self, req: SshScanRequest) -> Result<DeviceNodeDto, AppError>;
-    async fn remove_ssh_device(&self, device_id: &str) -> Result<(), AppError>;
-    async fn start_deploy(
+    fn get_overview(
+        &self,
+        state: &AppState,
+    ) -> impl std::future::Future<Output = Result<LocalModelsOverview, AppError>> + Send;
+    fn select_device(
+        &self,
+        device_id: &str,
+    ) -> impl std::future::Future<Output = Result<(), AppError>> + Send;
+    fn scan_ssh_device(
+        &self,
+        req: SshScanRequest,
+    ) -> impl std::future::Future<Output = Result<SshScanResult, AppError>> + Send;
+    fn add_ssh_device(
+        &self,
+        req: SshScanRequest,
+    ) -> impl std::future::Future<Output = Result<DeviceNodeDto, AppError>> + Send;
+    fn remove_ssh_device(
+        &self,
+        device_id: &str,
+    ) -> impl std::future::Future<Output = Result<(), AppError>> + Send;
+    fn start_deploy(
         &self,
         state: AppState,
         app_handle: Option<AppHandle>,
         req: DeployRequest,
-    ) -> Result<DeployStartResponse, AppError>;
-    async fn cancel_deploy(&self, job_id: &str) -> Result<bool, AppError>;
-    async fn upgrade_context(
+    ) -> impl std::future::Future<Output = Result<DeployStartResponse, AppError>> + Send;
+    fn cancel_deploy(
+        &self,
+        job_id: &str,
+    ) -> impl std::future::Future<Output = Result<bool, AppError>> + Send;
+    fn upgrade_context(
         &self,
         state: &AppState,
         source_id: &str,
-    ) -> Result<UpgradeContextResult, AppError>;
-    async fn start_service(&self, source_id: &str) -> Result<(), AppError>;
-    async fn stop_service(&self, source_id: &str) -> Result<(), AppError>;
-    async fn remove_service(
+    ) -> impl std::future::Future<Output = Result<UpgradeContextResult, AppError>> + Send;
+    fn start_service(
+        &self,
+        source_id: &str,
+    ) -> impl std::future::Future<Output = Result<(), AppError>> + Send;
+    fn stop_service(
+        &self,
+        source_id: &str,
+    ) -> impl std::future::Future<Output = Result<(), AppError>> + Send;
+    fn remove_service(
         &self,
         state: &AppState,
         req: RemoveServiceRequest,
-    ) -> Result<(), AppError>;
-    async fn set_keep_alive(&self, source_id: &str, keep_alive: bool) -> Result<(), AppError>;
-    async fn bind_tools(
+    ) -> impl std::future::Future<Output = Result<(), AppError>> + Send;
+    fn set_keep_alive(
+        &self,
+        source_id: &str,
+        keep_alive: bool,
+    ) -> impl std::future::Future<Output = Result<(), AppError>> + Send;
+    fn bind_tools(
         &self,
         state: &AppState,
         req: BindToolsRequest,
-    ) -> Result<BindToolsResult, AppError>;
-    async fn shutdown_non_keepalive(&self);
+    ) -> impl std::future::Future<Output = Result<BindToolsResult, AppError>> + Send;
+    fn shutdown_non_keepalive(&self) -> impl std::future::Future<Output = ()> + Send;
 }
 
 #[derive(Default)]
@@ -65,38 +98,39 @@ impl InProcessLocalBackend {
 
     async fn build_devices(&self) -> (String, Vec<DeviceNodeDto>) {
         let mut nodes_state = load_nodes_state();
-        let local = probe_local_device();
+        let local = tokio::task::spawn_blocking(probe_local_device)
+            .await
+            .unwrap_or_else(|_| probe_local_device());
         let mut devices = vec![local];
 
         let mut ssh_dirty = false;
         for ssh in &mut nodes_state.ssh_nodes {
-            if let Some(cached) = &ssh.cached {
-                devices.push(cached.clone());
-            } else {
-                match probe_ssh_device(&ssh.device_id, &ssh.target, Some(&ssh.display_name)) {
-                    Ok(scanned) => {
-                        ssh.cached = Some(scanned.clone());
-                        ssh_dirty = true;
-                        devices.push(scanned);
-                    }
-                    Err(err) => {
-                        devices.push(DeviceNodeDto {
-                            device_id: ssh.device_id.clone(),
-                            display_name: ssh.display_name.clone(),
-                            kind: DeviceKind::Ssh,
-                            vendor: HardwareVendor::Nvidia,
-                            os_family: OsFamily::Linux,
-                            matched_sku_id: None,
-                            ssh_target: Some(ssh.target.clone()),
-                            reachable: false,
-                            error_message: Some(err.to_string()),
-                            memory_pool_gb: 24.0,
-                            total_memory_gb: 24.0,
-                            memory_bandwidth_gbps: 600.0,
-                            gpus: Vec::new(),
-                            engines: Vec::new(),
-                        });
-                    }
+            let dev_id = ssh.device_id.clone();
+            let target = ssh.target.clone();
+            let disp = ssh.display_name.clone();
+            let probe_res = tokio::time::timeout(
+                Duration::from_secs(6),
+                tokio::task::spawn_blocking(move || probe_ssh_device(&dev_id, &target, Some(&disp))),
+            )
+            .await;
+
+            match probe_res {
+                Ok(Ok(Ok(scanned))) => {
+                    ssh.cached = Some(scanned.clone());
+                    ssh_dirty = true;
+                    devices.push(scanned);
+                }
+                Ok(Ok(Err(err))) => {
+                    devices.push(unreachable_ssh_node(ssh, err.to_string()));
+                }
+                Ok(Err(join_err)) => {
+                    devices.push(unreachable_ssh_node(ssh, join_err.to_string()));
+                }
+                Err(_) => {
+                    devices.push(unreachable_ssh_node(
+                        ssh,
+                        format!("SSH probe timed out for {}", ssh.target),
+                    ));
                 }
             }
         }
@@ -112,12 +146,103 @@ impl InProcessLocalBackend {
 
         (active_id, devices)
     }
+
+    async fn refresh_remote_service_statuses(
+        &self,
+        devices: &[DeviceNodeDto],
+        services: &mut [super::types::LocalServiceDto],
+    ) {
+        let reachable_by_target: HashMap<&str, bool> = devices
+            .iter()
+            .filter_map(|d| d.ssh_target.as_deref().map(|t| (t, d.reachable)))
+            .collect();
+
+        let pending_targets: HashSet<String> = services
+            .iter()
+            .filter(|s| s.is_remote && s.status != ServiceStatus::Running)
+            .filter_map(|s| s.ssh_target.clone())
+            .collect();
+
+        let mut containers_by_target: HashMap<String, Option<Vec<RemoteContainerInfo>>> =
+            HashMap::new();
+        for target in pending_targets {
+            if reachable_by_target.get(target.as_str()) == Some(&false) {
+                containers_by_target.insert(target, None);
+                continue;
+            }
+            let res = tokio::time::timeout(
+                Duration::from_secs(4),
+                inspect_remote_managed_containers(&target),
+            )
+            .await;
+            match res {
+                Ok(Ok(list)) => {
+                    containers_by_target.insert(target, Some(list));
+                }
+                _ => {
+                    containers_by_target.insert(target, None);
+                }
+            }
+        }
+
+        for svc in services.iter_mut() {
+            if !svc.is_remote || svc.status == ServiceStatus::Running {
+                continue;
+            }
+            let Some(target) = svc.ssh_target.as_deref() else {
+                continue;
+            };
+            match containers_by_target.get(target) {
+                Some(Some(list)) => {
+                    let expected_name = container_name_for_source(&svc.source_id);
+                    let found = list.iter().find(|c| {
+                        c.source_id.as_deref() == Some(svc.source_id.as_str())
+                            || c.name == expected_name
+                    });
+                    svc.status = match found {
+                        Some(_) => ServiceStatus::Stopped,
+                        None => ServiceStatus::Stopped,
+                    };
+                }
+                Some(None) => {
+                    svc.status = ServiceStatus::Error;
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+fn unreachable_ssh_node(ssh: &PersistedSshNode, error_message: String) -> DeviceNodeDto {
+    if let Some(mut cached) = ssh.cached.clone() {
+        cached.reachable = false;
+        cached.error_message = Some(error_message);
+        return cached;
+    }
+    DeviceNodeDto {
+        device_id: ssh.device_id.clone(),
+        display_name: ssh.display_name.clone(),
+        kind: DeviceKind::Ssh,
+        vendor: HardwareVendor::Nvidia,
+        os_family: OsFamily::Linux,
+        matched_sku_id: None,
+        ssh_target: Some(ssh.target.clone()),
+        reachable: false,
+        error_message: Some(error_message),
+        memory_pool_gb: 24.0,
+        total_memory_gb: 24.0,
+        memory_bandwidth_gbps: 600.0,
+        gpus: Vec::new(),
+        engines: Vec::new(),
+    }
 }
 
 impl LocalModelHostBackend for InProcessLocalBackend {
     async fn get_overview(&self, state: &AppState) -> Result<LocalModelsOverview, AppError> {
         let (active_device_id, devices) = self.build_devices().await;
-        let services = discover_services(&state.db, &active_device_id).await?;
+        let mut services = discover_services(&state.db, &active_device_id).await?;
+        self.refresh_remote_service_statuses(&devices, &mut services)
+            .await;
         let active_device = devices
             .iter()
             .find(|d| d.device_id == active_device_id)
@@ -153,7 +278,13 @@ impl LocalModelHostBackend for InProcessLocalBackend {
             "ssh-{}",
             &uuid::Uuid::new_v4().simple().to_string()[..8]
         );
-        let device = probe_ssh_device(&temp_id, &req.target, req.display_name.as_deref())?;
+        let target = req.target;
+        let display = req.display_name;
+        let device = tokio::task::spawn_blocking(move || {
+            probe_ssh_device(&temp_id, &target, display.as_deref())
+        })
+        .await
+        .map_err(|e| AppError::Message(format!("SSH scan task failed: {e}")))??;
         Ok(SshScanResult { device })
     }
 
@@ -162,7 +293,13 @@ impl LocalModelHostBackend for InProcessLocalBackend {
             "ssh-{}",
             &uuid::Uuid::new_v4().simple().to_string()[..8]
         );
-        let device = probe_ssh_device(&device_id, &req.target, req.display_name.as_deref())?;
+        let target = req.target.clone();
+        let display = req.display_name.clone();
+        let device = tokio::task::spawn_blocking(move || {
+            probe_ssh_device(&device_id, &target, display.as_deref())
+        })
+        .await
+        .map_err(|e| AppError::Message(format!("SSH add task failed: {e}")))??;
         let mut nodes_state = load_nodes_state();
         nodes_state.ssh_nodes.push(PersistedSshNode {
             device_id: device.device_id.clone(),

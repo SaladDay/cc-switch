@@ -29,6 +29,16 @@ pub struct PersistedServiceRecord {
     pub keep_alive: bool,
     #[serde(default)]
     pub recipe_id: Option<String>,
+    #[serde(default)]
+    pub is_remote: bool,
+    #[serde(default)]
+    pub ssh_target: Option<String>,
+    #[serde(default)]
+    pub remote_container_name: Option<String>,
+    #[serde(default)]
+    pub remote_port: Option<u16>,
+    #[serde(default)]
+    pub gpu_indices: Vec<u32>,
 }
 
 pub(crate) fn atomic_write_json<T: Serialize + ?Sized>(
@@ -295,7 +305,7 @@ pub fn build_no_proxy_client(timeout: Duration) -> reqwest::Client {
 
 pub async fn discover_services(
     db: &Database,
-    active_device_id: &str,
+    _active_device_id: &str,
 ) -> Result<Vec<LocalServiceDto>, AppError> {
     let client = build_no_proxy_client(Duration::from_secs(2));
     let persisted = load_persisted_services();
@@ -367,7 +377,9 @@ pub async fn discover_services(
 
         services.push(LocalServiceDto {
             source_id,
-            device_id: active_device_id.to_string(),
+            device_id: persisted_rec
+                .map(|r| r.device_id.clone())
+                .unwrap_or_else(|| "local".to_string()),
             display_name: persisted_rec
                 .map(|r| r.display_name.clone())
                 .unwrap_or_else(|| model.name.clone()),
@@ -389,6 +401,11 @@ pub async fn discover_services(
             keep_alive: persisted_rec.map(|r| r.keep_alive).unwrap_or(true),
             removable: true,
             supports_anthropic: LocalEngine::Ollama.supports_anthropic(),
+            is_remote: persisted_rec.map(|r| r.is_remote).unwrap_or(false),
+            ssh_target: persisted_rec.and_then(|r| r.ssh_target.clone()),
+            gpu_indices: persisted_rec
+                .map(|r| r.gpu_indices.clone())
+                .unwrap_or_default(),
             bound_tools,
         });
     }
@@ -431,7 +448,7 @@ pub async fn discover_services(
                 source_id,
                 device_id: matched_rec
                     .map(|r| r.device_id.clone())
-                    .unwrap_or_else(|| active_device_id.to_string()),
+                    .unwrap_or_else(|| "local".to_string()),
                 display_name: matched_rec
                     .map(|r| r.display_name.clone())
                     .unwrap_or_else(|| entry.id.clone()),
@@ -449,6 +466,11 @@ pub async fn discover_services(
                 keep_alive: matched_rec.map(|r| r.keep_alive).unwrap_or(false),
                 removable: matched_rec.is_some(),
                 supports_anthropic: engine.supports_anthropic(),
+                is_remote: matched_rec.map(|r| r.is_remote).unwrap_or(false),
+                ssh_target: matched_rec.and_then(|r| r.ssh_target.clone()),
+                gpu_indices: matched_rec
+                    .map(|r| r.gpu_indices.clone())
+                    .unwrap_or_default(),
                 bound_tools,
             });
         }
@@ -488,6 +510,9 @@ pub async fn discover_services(
             keep_alive: rec.keep_alive,
             removable: rec.managed,
             supports_anthropic: rec.engine.supports_anthropic(),
+            is_remote: rec.is_remote,
+            ssh_target: rec.ssh_target,
+            gpu_indices: rec.gpu_indices,
             bound_tools,
         });
     }

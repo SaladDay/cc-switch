@@ -5373,12 +5373,16 @@
     },
     "install": {
       "engineLabel": "Choose runtime",
+      "autoInstallEngine": "Installiert {{engine}} automatisch",
+      "sshContainerHint": "Startet in einem GPU-Container auf dem SSH-Rechner und verbindet über einen lokalen Tunnel.",
+      "sshRemoteHint": "Wird auf dem SSH-Rechner bereitgestellt und über einen lokalen Tunnel verbunden.",
       "bindAfterInstall": "Connect to tools automatically",
       "startDeploy": "Install & start"
     },
     "deploy": {
       "title": "Deploying Model",
       "stagePreparing": "Preparing runtime",
+      "stageInstallingEngine": "Laufzeit-Engine wird installiert",
       "stageDownloading": "Downloading model weights",
       "stageConfiguring": "Configuring coding context",
       "stageStarting": "Starting local server",
@@ -5394,7 +5398,10 @@
       "diskSize": "Model size",
       "advanced": "Advanced connection info",
       "endpoint": "Endpoint URL",
-      "servedName": "Model identifier"
+      "servedName": "Model identifier",
+      "sshTarget": "SSH-Host",
+      "gpuIndices": "Zugewiesene GPUs",
+      "externalGpuInUse": "Externe GPU-Auslastung"
     },
     "more": {
       "title": "All Models",
@@ -5410,6 +5417,7 @@
     },
     "ssh": {
       "addButton": "Add SSH machine",
+      "badge": "SSH",
       "remove": "Remove SSH machine",
       "dialogTitle": "Add SSH Machine",
       "targetLabel": "SSH target",

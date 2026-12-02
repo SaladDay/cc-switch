@@ -7,11 +7,16 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DeployProgressSheet } from "@/components/local-models/DeployProgressSheet";
+import { InstallRecipeSheet } from "@/components/local-models/InstallRecipeSheet";
 import { LocalModelsPage } from "@/components/local-models/LocalModelsPage";
+import { MyModelsList } from "@/components/local-models/MyModelsList";
+import { ServiceDetailSheet } from "@/components/local-models/ServiceDetailSheet";
 import {
   localModelsApi,
   type DiscoverModel,
   type LocalModelsOverview,
+  type LocalService,
 } from "@/lib/api/localModels";
 import { CLOUD_BASELINE } from "@/lib/localModels/pareto";
 
@@ -120,7 +125,9 @@ const MOCK_OVERVIEW: LocalModelsOverview = {
       hasVerifiedBenchmark: true,
       isInstalled: false,
       installedSourceId: null,
-      installOptions: [makeInstallOption("mlx-4bit", "mlx", "4-bit", 7.2, 16.8)],
+      installOptions: [
+        makeInstallOption("mlx-4bit", "mlx", "4-bit", 7.2, 16.8),
+      ],
     },
     {
       modelId: "qwen3-8b",
@@ -148,7 +155,9 @@ const MOCK_OVERVIEW: LocalModelsOverview = {
       hasVerifiedBenchmark: true,
       isInstalled: false,
       installedSourceId: null,
-      installOptions: [makeInstallOption("mlx-4bit", "mlx", "4-bit", 5.0, 25.8)],
+      installOptions: [
+        makeInstallOption("mlx-4bit", "mlx", "4-bit", 5.0, 25.8),
+      ],
     },
     {
       modelId: "qwen3-4b",
@@ -176,7 +185,9 @@ const MOCK_OVERVIEW: LocalModelsOverview = {
       hasVerifiedBenchmark: true,
       isInstalled: false,
       installedSourceId: null,
-      installOptions: [makeInstallOption("mlx-4bit", "mlx", "4-bit", 2.6, 34.0)],
+      installOptions: [
+        makeInstallOption("mlx-4bit", "mlx", "4-bit", 2.6, 34.0),
+      ],
     },
     {
       modelId: "qwen25-coder-7b",
@@ -387,5 +398,204 @@ describe("LocalModelsPage", () => {
         targetApps: ["claude"],
       });
     });
+  });
+
+  it("renders installingEngine stage in DeployProgressSheet", () => {
+    render(
+      <DeployProgressSheet
+        open
+        onOpenChange={vi.fn()}
+        progress={{
+          jobId: "job-1",
+          modelId: "qwen3-8b",
+          recipeId: "ollama-q4",
+          engine: "ollama",
+          sourceId: "ccs-local:ollama-local-qwen3-8b",
+          stage: "installingEngine",
+          progressPct: 18,
+          message: null,
+          error: null,
+        }}
+        onCancelDeploy={vi.fn()}
+        onBindAfterReady={vi.fn()}
+      />,
+    );
+
+    const stageLabels = screen.getAllByText(
+      "localModels.deploy.stageInstallingEngine",
+    );
+    expect(stageLabels.length).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getByText("localModels.deploy.stagePreparing"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("18%")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "localModels.deploy.cancel" }),
+    ).toBeEnabled();
+  });
+
+  it("shows auto-install engine hint without blocking deploy on local recipes, and shows SSH container hint on remote devices", () => {
+    const onConfirmDeploy = vi.fn();
+    const model: DiscoverModel = {
+      ...MOCK_OVERVIEW.discoverModels[1],
+      recommendedEngine: "ollama",
+      recommendedRecipeId: "ollama-q4",
+      installOptions: [
+        {
+          ...makeInstallOption("ollama-q4", "ollama", "Q4_K_M", 5.0, 25.8),
+          engineInstalled: false,
+        },
+        {
+          ...makeInstallOption("lmstudio-q4", "lm_studio", "Q4_K_M", 5.0, 22.0),
+          engineInstalled: false,
+          recommended: false,
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <InstallRecipeSheet
+        open
+        onOpenChange={vi.fn()}
+        model={model}
+        deviceId="local"
+        deviceKind="local"
+        isSubmitting={false}
+        onConfirmDeploy={onConfirmDeploy}
+      />,
+    );
+
+    expect(screen.getByTestId("auto-install-hint-ollama-q4")).toHaveTextContent(
+      "localModels.install.autoInstallEngine",
+    );
+    expect(screen.queryByTestId("auto-install-hint-lmstudio-q4")).toBeNull();
+    expect(screen.queryByTestId("ssh-remote-deploy-note")).toBeNull();
+
+    const deployBtn = screen.getByTestId("confirm-deploy-btn");
+    expect(deployBtn).toBeEnabled();
+    fireEvent.click(deployBtn);
+
+    expect(onConfirmDeploy).toHaveBeenCalledWith({
+      deviceId: "local",
+      modelId: "qwen3-8b",
+      recipeId: "ollama-q4",
+      bindTools: ["claude"],
+      keepAlive: true,
+    });
+
+    const remoteModel: DiscoverModel = {
+      ...MOCK_OVERVIEW.discoverModels[1],
+      recommendedEngine: "sglang",
+      recommendedRecipeId: "sglang-fp8",
+      installOptions: [
+        {
+          ...makeInstallOption("sglang-fp8", "sglang", "FP8", 8.5, 92.0),
+          engineInstalled: false,
+        },
+      ],
+    };
+
+    rerender(
+      <InstallRecipeSheet
+        open
+        onOpenChange={vi.fn()}
+        model={remoteModel}
+        deviceId="ssh-lab-1"
+        deviceKind="ssh"
+        isSubmitting={false}
+        onConfirmDeploy={onConfirmDeploy}
+      />,
+    );
+
+    expect(screen.queryByTestId("auto-install-hint-sglang-fp8")).toBeNull();
+    expect(screen.getByTestId("ssh-remote-deploy-note")).toHaveTextContent(
+      "localModels.install.sshContainerHint",
+    );
+  });
+
+  it("renders SSH badge in MyModelsList and remote sshTarget/GPU indices inside ServiceDetailSheet advanced details", () => {
+    const localService: LocalService = {
+      ...MOCK_OVERVIEW.services[0],
+      isRemote: false,
+      sshTarget: null,
+      gpuIndices: null,
+    };
+    const remoteService: LocalService = {
+      ...MOCK_OVERVIEW.services[0],
+      sourceId: "ccs-local:sglang-ssh-1-qwen3-32b",
+      deviceId: "ssh-1",
+      displayName: "Qwen3-32B",
+      servedName: "Qwen/Qwen3-32B",
+      engine: "sglang",
+      endpointUrl: "http://127.0.0.1:18432/v1",
+      isRemote: true,
+      sshTarget: "alice@gpu-box",
+      gpuIndices: [0, 1],
+    };
+
+    render(
+      <>
+        <MyModelsList
+          services={[localService, remoteService]}
+          onBindTools={vi.fn()}
+          onStartService={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onNavigateToApp={vi.fn()}
+        />
+        <ServiceDetailSheet
+          open
+          onOpenChange={vi.fn()}
+          service={remoteService}
+          gpus={[
+            {
+              index: 0,
+              name: "NVIDIA RTX 4090",
+              totalVramGb: 24,
+              freeVramGb: 18,
+              inUseByExternal: true,
+            },
+            {
+              index: 1,
+              name: "NVIDIA RTX 4090",
+              totalVramGb: 24,
+              freeVramGb: 23,
+              inUseByExternal: false,
+            },
+          ]}
+          onBindTools={vi.fn()}
+          onToggleKeepAlive={vi.fn()}
+          onStartService={vi.fn()}
+          onStopService={vi.fn()}
+          onRequestRemove={vi.fn()}
+        />
+      </>,
+    );
+
+    expect(
+      screen.getByTestId(`remote-badge-${remoteService.sourceId}`),
+    ).toHaveTextContent("localModels.ssh.badge");
+    expect(
+      screen.queryByTestId(`remote-badge-${localService.sourceId}`),
+    ).toBeNull();
+
+    expect(screen.queryByText("alice@gpu-box")).toBeNull();
+    expect(screen.queryByText("GPU 0, 1")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "localModels.detail.advanced" }),
+    );
+
+    expect(
+      screen.getByText("localModels.detail.sshTarget"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("alice@gpu-box")).toBeInTheDocument();
+    expect(
+      screen.getByText("localModels.detail.gpuIndices"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("GPU 0, 1")).toBeInTheDocument();
+    expect(
+      screen.getByText("localModels.detail.externalGpuInUse"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("GPU 0")).toBeInTheDocument();
   });
 });

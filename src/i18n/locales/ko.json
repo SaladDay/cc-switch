@@ -5373,12 +5373,16 @@
     },
     "install": {
       "engineLabel": "런타임 선택",
+      "autoInstallEngine": "{{engine}} 자동 설치",
+      "sshContainerHint": "SSH 머신의 GPU 컨테이너에서 실행되며 로컬 터널을 통해 연결됩니다.",
+      "sshRemoteHint": "SSH 머신에 배포되며 로컬 터널을 통해 연결됩니다.",
       "bindAfterInstall": "설치 후 자동 연결",
       "startDeploy": "설치 시작"
     },
     "deploy": {
       "title": "모델 배포 중",
       "stagePreparing": "Preparing runtime",
+      "stageInstallingEngine": "런타임 엔진 설치 중",
       "stageDownloading": "Downloading model weights",
       "stageConfiguring": "Configuring coding context",
       "stageStarting": "Starting local server",
@@ -5394,7 +5398,10 @@
       "diskSize": "Model size",
       "advanced": "Advanced connection info",
       "endpoint": "Endpoint URL",
-      "servedName": "Model identifier"
+      "servedName": "Model identifier",
+      "sshTarget": "SSH 호스트",
+      "gpuIndices": "할당된 GPU",
+      "externalGpuInUse": "외부 GPU 사용 중"
     },
     "more": {
       "title": "All Models",
@@ -5410,6 +5417,7 @@
     },
     "ssh": {
       "addButton": "SSH 머신 추가",
+      "badge": "SSH",
       "remove": "SSH 머신 제거",
       "dialogTitle": "SSH 머신 추가",
       "targetLabel": "SSH target",

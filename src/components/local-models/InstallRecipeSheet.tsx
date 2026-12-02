@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   BindableAppId,
+  DeviceKind,
   DiscoverModel,
   FitStatus,
   LocalEngine,
@@ -73,11 +74,46 @@ function getFitStatusMeta(fitStatus: FitStatus) {
   }
 }
 
+function isAutoInstallableLocalEngine(engine: LocalEngine): boolean {
+  switch (engine) {
+    case "ollama":
+    case "mlx":
+    case "llama_cpp":
+      return true;
+    case "lm_studio":
+    case "vllm":
+    case "sglang":
+      return false;
+    default: {
+      const _exhaustive: never = engine;
+      return _exhaustive;
+    }
+  }
+}
+
+function isRemoteContainerEngine(engine: LocalEngine): boolean {
+  switch (engine) {
+    case "vllm":
+    case "sglang":
+      return true;
+    case "ollama":
+    case "mlx":
+    case "llama_cpp":
+    case "lm_studio":
+      return false;
+    default: {
+      const _exhaustive: never = engine;
+      return _exhaustive;
+    }
+  }
+}
+
 interface InstallRecipeSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   model: DiscoverModel | null;
   deviceId: string;
+  deviceKind?: DeviceKind;
   isSubmitting: boolean;
   onConfirmDeploy: (params: {
     deviceId: string;
@@ -93,6 +129,7 @@ export function InstallRecipeSheet({
   onOpenChange,
   model,
   deviceId,
+  deviceKind,
   isSubmitting,
   onConfirmDeploy,
 }: InstallRecipeSheetProps) {
@@ -106,9 +143,7 @@ export function InstallRecipeSheet({
   useEffect(() => {
     if (model) {
       setSelectedRecipeId(
-        model.recommendedRecipeId ||
-          model.installOptions[0]?.recipeId ||
-          "",
+        model.recommendedRecipeId || model.installOptions[0]?.recipeId || "",
       );
       setSelectedTools(["claude"]);
       setKeepAlive(true);
@@ -120,6 +155,9 @@ export function InstallRecipeSheet({
   const selectedOption =
     model.installOptions.find((o) => o.recipeId === selectedRecipeId) ??
     model.installOptions[0];
+  const isRemoteDevice = deviceKind
+    ? deviceKind === "ssh"
+    : deviceId !== "local";
 
   const toggleTool = (toolId: BindableAppId, checked: boolean) => {
     setSelectedTools((prev) =>
@@ -159,7 +197,7 @@ export function InstallRecipeSheet({
                     )}
                   >
                     <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-fg-1">
                           {t(getEngineLabelKey(opt.engine))}
                         </span>
@@ -168,6 +206,18 @@ export function InstallRecipeSheet({
                             {t("localModels.recommended")}
                           </span>
                         )}
+                        {!isRemoteDevice &&
+                          !opt.engineInstalled &&
+                          isAutoInstallableLocalEngine(opt.engine) && (
+                            <span
+                              data-testid={`auto-install-hint-${opt.recipeId}`}
+                              className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-2"
+                            >
+                              {t("localModels.install.autoInstallEngine", {
+                                engine: t(getEngineLabelKey(opt.engine)),
+                              })}
+                            </span>
+                          )}
                       </div>
                       <div className="text-caption tabular-nums text-fg-2">
                         {opt.quant} · {opt.weightGb.toFixed(1)} GB ·{" "}
@@ -186,6 +236,18 @@ export function InstallRecipeSheet({
                 );
               })}
             </div>
+            {isRemoteDevice && selectedOption && (
+              <div
+                data-testid="ssh-remote-deploy-note"
+                className="rounded-panel border border-border bg-subtle/60 px-3.5 py-2.5 text-caption text-fg-2"
+              >
+                {t(
+                  isRemoteContainerEngine(selectedOption.engine)
+                    ? "localModels.install.sshContainerHint"
+                    : "localModels.install.sshRemoteHint",
+                )}
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">

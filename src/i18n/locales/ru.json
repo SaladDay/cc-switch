@@ -5371,12 +5371,16 @@
     },
     "install": {
       "engineLabel": "Choose runtime",
+      "autoInstallEngine": "Автоустановка {{engine}}",
+      "sshContainerHint": "Запускается в GPU-контейнере на SSH-машине и подключается через локальный туннель.",
+      "sshRemoteHint": "Разворачивается на SSH-машине и подключается через локальный туннель.",
       "bindAfterInstall": "Connect to tools automatically",
       "startDeploy": "Install & start"
     },
     "deploy": {
       "title": "Deploying Model",
       "stagePreparing": "Preparing runtime",
+      "stageInstallingEngine": "Установка среды выполнения",
       "stageDownloading": "Downloading model weights",
       "stageConfiguring": "Configuring coding context",
       "stageStarting": "Starting local server",
@@ -5392,7 +5396,10 @@
       "diskSize": "Model size",
       "advanced": "Advanced connection info",
       "endpoint": "Endpoint URL",
-      "servedName": "Model identifier"
+      "servedName": "Model identifier",
+      "sshTarget": "SSH-хост",
+      "gpuIndices": "Назначенные GPU",
+      "externalGpuInUse": "Внешняя нагрузка GPU"
     },
     "more": {
       "title": "All Models",
@@ -5408,6 +5415,7 @@
     },
     "ssh": {
       "addButton": "Add SSH machine",
+      "badge": "SSH",
       "remove": "Remove SSH machine",
       "dialogTitle": "Add SSH Machine",
       "targetLabel": "SSH target",

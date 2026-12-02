@@ -338,6 +338,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
         onOpenChange={setInstallOpen}
         model={selectedModel}
         deviceId={activeDeviceId}
+        deviceKind={devices.find((d) => d.deviceId === activeDeviceId)?.kind}
         isSubmitting={startDeploy.isPending}
         onConfirmDeploy={(params) => void handleConfirmDeploy(params)}
       />
@@ -358,6 +359,12 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
           if (!open) setDetailService(null);
         }}
         service={activeDetailService}
+        gpus={
+          activeDetailService
+            ? devices.find((d) => d.deviceId === activeDetailService.deviceId)
+                ?.gpus
+            : undefined
+        }
         onBindTools={(svc) => setBindService(svc)}
         onToggleKeepAlive={(sourceId, keepAlive) => {
           void setKeepAlive.mutateAsync({ sourceId, keepAlive });

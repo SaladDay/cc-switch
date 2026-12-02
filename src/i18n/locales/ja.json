@@ -5373,12 +5373,16 @@
     },
     "install": {
       "engineLabel": "ランタイムを選択",
+      "autoInstallEngine": "{{engine}} を自動インストール",
+      "sshContainerHint": "SSH マシンの GPU コンテナで起動し、ローカルトンネル経由で接続します。",
+      "sshRemoteHint": "SSH マシン上にデプロイし、ローカルトンネル経由で接続します。",
       "bindAfterInstall": "インストール後に自動接続",
       "startDeploy": "インストール開始"
     },
     "deploy": {
       "title": "モデルをデプロイ中",
       "stagePreparing": "Preparing runtime",
+      "stageInstallingEngine": "ランタイムエンジンをインストール中",
       "stageDownloading": "Downloading model weights",
       "stageConfiguring": "Configuring coding context",
       "stageStarting": "Starting local server",
@@ -5394,7 +5398,10 @@
       "diskSize": "Model size",
       "advanced": "Advanced connection info",
       "endpoint": "Endpoint URL",
-      "servedName": "Model identifier"
+      "servedName": "Model identifier",
+      "sshTarget": "SSH ホスト",
+      "gpuIndices": "割り当て GPU",
+      "externalGpuInUse": "外部 GPU 使用中"
     },
     "more": {
       "title": "All Models",
@@ -5410,6 +5417,7 @@
     },
     "ssh": {
       "addButton": "SSH マシンを追加",
+      "badge": "SSH",
       "remove": "SSH マシンを削除",
       "dialogTitle": "SSH マシンを追加",
       "targetLabel": "SSH target",

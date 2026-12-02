@@ -121,6 +121,14 @@ export function MyModelsList({
                       <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-2">
                         {t(getEngineLabelKey(service.engine))}
                       </span>
+                      {service.isRemote && (
+                        <span
+                          data-testid={`remote-badge-${service.sourceId}`}
+                          className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-3"
+                        >
+                          {t("localModels.ssh.badge")}
+                        </span>
+                      )}
                       <span className="text-caption text-fg-3">
                         {t(statusMeta.labelKey)}
                       </span>

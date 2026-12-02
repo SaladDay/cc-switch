@@ -5373,12 +5373,16 @@
     },
     "install": {
       "engineLabel": "Choose runtime",
+      "autoInstallEngine": "{{engine}} otomatik kurulur",
+      "sshContainerHint": "SSH makinesindeki GPU kapsayıcısında başlatılır ve yerel tünel üzerinden bağlanır.",
+      "sshRemoteHint": "SSH makinesine kurulur ve yerel tünel üzerinden bağlanır.",
       "bindAfterInstall": "Connect to tools automatically",
       "startDeploy": "Install & start"
     },
     "deploy": {
       "title": "Deploying Model",
       "stagePreparing": "Preparing runtime",
+      "stageInstallingEngine": "Çalışma zamanı motoru kuruluyor",
       "stageDownloading": "Downloading model weights",
       "stageConfiguring": "Configuring coding context",
       "stageStarting": "Starting local server",
@@ -5394,7 +5398,10 @@
       "diskSize": "Model size",
       "advanced": "Advanced connection info",
       "endpoint": "Endpoint URL",
-      "servedName": "Model identifier"
+      "servedName": "Model identifier",
+      "sshTarget": "SSH sunucusu",
+      "gpuIndices": "Atanan GPU'lar",
+      "externalGpuInUse": "Harici GPU kullanımı"
     },
     "more": {
       "title": "All Models",
@@ -5410,6 +5417,7 @@
     },
     "ssh": {
       "addButton": "Add SSH machine",
+      "badge": "SSH",
       "remove": "Remove SSH machine",
       "dialogTitle": "Add SSH Machine",
       "targetLabel": "SSH target",

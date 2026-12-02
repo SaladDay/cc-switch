@@ -15,6 +15,8 @@ function getStageLabelKey(stage: DeployStage) {
   switch (stage) {
     case "preparing":
       return "localModels.deploy.stagePreparing" as const;
+    case "installingEngine":
+      return "localModels.deploy.stageInstallingEngine" as const;
     case "downloading":
       return "localModels.deploy.stageDownloading" as const;
     case "configuring":
@@ -38,6 +40,7 @@ function getStageLabelKey(stage: DeployStage) {
 
 const PROGRESS_STAGES = [
   "preparing",
+  "installingEngine",
   "downloading",
   "configuring",
   "starting",
@@ -85,7 +88,9 @@ export function DeployProgressSheet({
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-4">
           <div className="space-y-2">
             <div className="flex items-center justify-between text-caption text-fg-2">
-              <span>{progress.message ?? t(getStageLabelKey(progress.stage))}</span>
+              <span>
+                {progress.message ?? t(getStageLabelKey(progress.stage))}
+              </span>
               <span className="tabular-nums">{Math.round(pct)}%</span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-subtle">

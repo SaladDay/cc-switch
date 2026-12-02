@@ -5373,12 +5373,16 @@
     },
     "install": {
       "engineLabel": "選擇執行引擎",
+      "autoInstallEngine": "將自動安裝 {{engine}} 引擎",
+      "sshContainerHint": "將在 SSH 機器的 GPU 容器中自動啟動，並透過本機加密通道連線。",
+      "sshRemoteHint": "將部署於 SSH 遠端機器，並透過本機加密通道連線。",
       "bindAfterInstall": "安裝後自動連接",
       "startDeploy": "開始安裝"
     },
     "deploy": {
       "title": "正在部署模型",
       "stagePreparing": "準備執行環境",
+      "stageInstallingEngine": "安裝執行引擎",
       "stageDownloading": "下載模型檔案",
       "stageConfiguring": "設定程式上下文",
       "stageStarting": "啟動本地服務",
@@ -5394,7 +5398,10 @@
       "diskSize": "模型大小",
       "advanced": "進階連線資訊",
       "endpoint": "服務位址",
-      "servedName": "模型識別碼"
+      "servedName": "模型識別碼",
+      "sshTarget": "SSH 主機",
+      "gpuIndices": "指派 GPU",
+      "externalGpuInUse": "外部 GPU 佔用"
     },
     "more": {
       "title": "全部模型",
@@ -5410,6 +5417,7 @@
     },
     "ssh": {
       "addButton": "新增 SSH 機器",
+      "badge": "SSH",
       "remove": "移除 SSH 機器",
       "dialogTitle": "新增 SSH 遠端機器",
       "targetLabel": "SSH 位址",

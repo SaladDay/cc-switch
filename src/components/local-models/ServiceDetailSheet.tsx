@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type {
+  GpuDescriptor,
   LocalEngine,
   LocalService,
   ServiceStatus,
@@ -70,6 +71,7 @@ interface ServiceDetailSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   service: LocalService | null;
+  gpus?: GpuDescriptor[];
   onBindTools: (service: LocalService) => void;
   onToggleKeepAlive: (sourceId: string, keepAlive: boolean) => void;
   onStartService: (sourceId: string) => void;
@@ -81,6 +83,7 @@ export function ServiceDetailSheet({
   open,
   onOpenChange,
   service,
+  gpus,
   onBindTools,
   onToggleKeepAlive,
   onStartService,
@@ -93,6 +96,14 @@ export function ServiceDetailSheet({
   if (!service) return null;
 
   const statusMeta = getServiceStatusMeta(service.status);
+  const assignedIndices = service.gpuIndices ?? [];
+  const relevantGpus =
+    gpus?.filter((gpu) =>
+      assignedIndices.length > 0 ? assignedIndices.includes(gpu.index) : true,
+    ) ?? [];
+  const externalGpus = relevantGpus.filter(
+    (gpu) => gpu.inUseByExternal === true,
+  );
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -170,6 +181,32 @@ export function ServiceDetailSheet({
                     {service.servedName}
                   </code>
                 </div>
+                {service.isRemote && service.sshTarget && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>{t("localModels.detail.sshTarget")}</span>
+                    <code className="truncate font-mono text-fg-1">
+                      {service.sshTarget}
+                    </code>
+                  </div>
+                )}
+                {service.isRemote &&
+                  service.gpuIndices &&
+                  service.gpuIndices.length > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{t("localModels.detail.gpuIndices")}</span>
+                      <code className="truncate font-mono text-fg-1">
+                        {`GPU ${service.gpuIndices.join(", ")}`}
+                      </code>
+                    </div>
+                  )}
+                {externalGpus.length > 0 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>{t("localModels.detail.externalGpuInUse")}</span>
+                    <code className="truncate font-mono text-fg-1">
+                      {`GPU ${externalGpus.map((gpu) => gpu.index).join(", ")}`}
+                    </code>
+                  </div>
+                )}
               </div>
             )}
           </div>

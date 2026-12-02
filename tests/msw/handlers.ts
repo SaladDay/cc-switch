@@ -720,7 +720,15 @@ export const handlers = [
         memoryPoolGb: 24,
         totalMemoryGb: 24,
         memoryBandwidthGbps: 500,
-        gpus: [],
+        gpus: [
+          {
+            index: 0,
+            name: "NVIDIA RTX 4090",
+            totalVramGb: 24,
+            freeVramGb: 22,
+            inUseByExternal: false,
+          },
+        ],
         engines: [],
       },
     }),
@@ -739,7 +747,15 @@ export const handlers = [
       memoryPoolGb: 24,
       totalMemoryGb: 24,
       memoryBandwidthGbps: 500,
-      gpus: [],
+      gpus: [
+        {
+          index: 0,
+          name: "NVIDIA RTX 4090",
+          totalVramGb: 24,
+          freeVramGb: 22,
+          inUseByExternal: false,
+        },
+      ],
       engines: [],
     }),
   ),
@@ -772,9 +788,7 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/local_models_start_service`, () =>
     success(null),
   ),
-  http.post(`${TAURI_ENDPOINT}/local_models_stop_service`, () =>
-    success(null),
-  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_stop_service`, () => success(null)),
   http.post(`${TAURI_ENDPOINT}/local_models_remove_service`, () =>
     success(null),
   ),

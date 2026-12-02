@@ -376,28 +376,64 @@ fn env_var_non_empty(key: &str) -> bool {
         .is_some_and(|v| !v.trim().is_empty())
 }
 
+fn non_self_proxy_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || crate::proxy::http_client::is_self_proxy_url(trimmed) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn non_empty_env_proxy(keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|key| std::env::var(key).ok().and_then(|v| non_self_proxy_url(&v)))
+}
+
 pub fn proxy_env_overrides() -> Vec<(&'static str, String)> {
-    let sys = detect_system_proxy_env();
     let has_env = |upper: &str, lower: &str| env_var_non_empty(upper) || env_var_non_empty(lower);
     let mut vars = Vec::new();
-    if let Some(url) = sys.http_proxy {
-        if !has_env("HTTP_PROXY", "http_proxy") {
-            vars.push(("HTTP_PROXY", url.clone()));
-            vars.push(("http_proxy", url));
+    let global_url =
+        crate::proxy::http_client::get_current_proxy_url().and_then(|u| non_self_proxy_url(&u));
+
+    if let Some(url) = global_url {
+        let lower = url.to_ascii_lowercase();
+        if lower.starts_with("socks") {
+            if !has_env("ALL_PROXY", "all_proxy") {
+                vars.push(("ALL_PROXY", url.clone()));
+                vars.push(("all_proxy", url));
+            }
+        } else {
+            if !has_env("HTTP_PROXY", "http_proxy") {
+                vars.push(("HTTP_PROXY", url.clone()));
+                vars.push(("http_proxy", url.clone()));
+            }
+            if !has_env("HTTPS_PROXY", "https_proxy") {
+                vars.push(("HTTPS_PROXY", url.clone()));
+                vars.push(("https_proxy", url));
+            }
+        }
+    } else {
+        let sys = detect_system_proxy_env();
+        if let Some(url) = sys.http_proxy.and_then(|u| non_self_proxy_url(&u)) {
+            if !has_env("HTTP_PROXY", "http_proxy") {
+                vars.push(("HTTP_PROXY", url.clone()));
+                vars.push(("http_proxy", url));
+            }
+        }
+        if let Some(url) = sys.https_proxy.and_then(|u| non_self_proxy_url(&u)) {
+            if !has_env("HTTPS_PROXY", "https_proxy") {
+                vars.push(("HTTPS_PROXY", url.clone()));
+                vars.push(("https_proxy", url));
+            }
+        }
+        if let Some(url) = sys.all_proxy.and_then(|u| non_self_proxy_url(&u)) {
+            if !has_env("ALL_PROXY", "all_proxy") {
+                vars.push(("ALL_PROXY", url.clone()));
+                vars.push(("all_proxy", url));
+            }
         }
     }
-    if let Some(url) = sys.https_proxy {
-        if !has_env("HTTPS_PROXY", "https_proxy") {
-            vars.push(("HTTPS_PROXY", url.clone()));
-            vars.push(("https_proxy", url));
-        }
-    }
-    if let Some(url) = sys.all_proxy {
-        if !has_env("ALL_PROXY", "all_proxy") {
-            vars.push(("ALL_PROXY", url.clone()));
-            vars.push(("all_proxy", url));
-        }
-    }
+
     if !vars.is_empty() && !has_env("NO_PROXY", "no_proxy") {
         let no_proxy = "127.0.0.1,localhost,::1".to_string();
         vars.push(("NO_PROXY", no_proxy.clone()));
@@ -407,10 +443,10 @@ pub fn proxy_env_overrides() -> Vec<(&'static str, String)> {
 }
 
 fn finish_external_http_client(mut builder: reqwest::ClientBuilder) -> reqwest::Client {
+    builder = builder.no_proxy();
     let no_proxy = reqwest::NoProxy::from_string("127.0.0.1,localhost,::1");
-    if let Some(global_url) = crate::proxy::http_client::get_current_proxy_url()
-        .map(|u| u.trim().to_string())
-        .filter(|u| !u.is_empty())
+    if let Some(global_url) =
+        crate::proxy::http_client::get_current_proxy_url().and_then(|u| non_self_proxy_url(&u))
     {
         if let Ok(p) = reqwest::Proxy::all(&global_url) {
             builder = builder.proxy(p.no_proxy(no_proxy));
@@ -418,7 +454,29 @@ fn finish_external_http_client(mut builder: reqwest::ClientBuilder) -> reqwest::
         return builder.build().unwrap_or_else(|_| reqwest::Client::new());
     }
 
-    let env_has_proxy = [
+    let env_https = non_empty_env_proxy(&["HTTPS_PROXY", "https_proxy"]);
+    let env_http = non_empty_env_proxy(&["HTTP_PROXY", "http_proxy"]);
+    let env_all = non_empty_env_proxy(&["ALL_PROXY", "all_proxy"]);
+    if env_https.is_some() || env_http.is_some() || env_all.is_some() {
+        if let Some(url) = env_https {
+            if let Ok(p) = reqwest::Proxy::https(&url) {
+                builder = builder.proxy(p.no_proxy(no_proxy.clone()));
+            }
+        }
+        if let Some(url) = env_http {
+            if let Ok(p) = reqwest::Proxy::http(&url) {
+                builder = builder.proxy(p.no_proxy(no_proxy.clone()));
+            }
+        }
+        if let Some(url) = env_all {
+            if let Ok(p) = reqwest::Proxy::all(&url) {
+                builder = builder.proxy(p.no_proxy(no_proxy));
+            }
+        }
+        return builder.build().unwrap_or_else(|_| reqwest::Client::new());
+    }
+
+    let env_has_any_proxy = [
         "HTTPS_PROXY",
         "https_proxy",
         "HTTP_PROXY",
@@ -429,19 +487,19 @@ fn finish_external_http_client(mut builder: reqwest::ClientBuilder) -> reqwest::
     .iter()
     .any(|k| env_var_non_empty(k));
 
-    if !env_has_proxy {
+    if !env_has_any_proxy {
         let sys = detect_system_proxy_env();
-        if let Some(url) = sys.https_proxy {
+        if let Some(url) = sys.https_proxy.and_then(|u| non_self_proxy_url(&u)) {
             if let Ok(p) = reqwest::Proxy::https(&url) {
                 builder = builder.proxy(p.no_proxy(no_proxy.clone()));
             }
         }
-        if let Some(url) = sys.http_proxy {
+        if let Some(url) = sys.http_proxy.and_then(|u| non_self_proxy_url(&u)) {
             if let Ok(p) = reqwest::Proxy::http(&url) {
                 builder = builder.proxy(p.no_proxy(no_proxy.clone()));
             }
         }
-        if let Some(url) = sys.all_proxy {
+        if let Some(url) = sys.all_proxy.and_then(|u| non_self_proxy_url(&u)) {
             if let Ok(p) = reqwest::Proxy::all(&url) {
                 builder = builder.proxy(p.no_proxy(no_proxy));
             }
@@ -659,6 +717,13 @@ where
     Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+pub(crate) fn content_range_matches_offset(resp: &reqwest::Response, offset: u64) -> bool {
+    resp.headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|raw| raw.trim().starts_with(&format!("bytes {offset}-")))
+}
+
 async fn download_and_verify_asset_once<F>(
     client: &reqwest::Client,
     url: &str,
@@ -712,6 +777,12 @@ where
     }
 
     let is_partial = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    if is_partial && offset > 0 && !content_range_matches_offset(&resp, offset) {
+        let _ = tokio::fs::remove_file(archive_path).await;
+        return Err(AppError::Message(format!(
+            "Download server returned mismatched Content-Range for offset {offset} on '{url}'; reset partial file"
+        )));
+    }
     let total = if is_partial {
         resp.content_length()
             .map(|len| offset.saturating_add(len))
@@ -861,6 +932,12 @@ fn smoke_test_llama_server(exe_path: &Path) -> Result<(), AppError> {
         .output()
         .map_err(|e| AppError::Message(format!("Failed executing llama-server smoke test: {e}")))?;
     if !out.status.success() {
+        #[cfg(windows)]
+        if out.status.code() == Some(-1073741515_i32) {
+            return Err(AppError::Message(
+                "llama-server failed to start due to missing DLL dependencies (0xC0000135); install Microsoft Visual C++ Redistributable (x64)".to_string(),
+            ));
+        }
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(AppError::Message(format!(
             "llama-server smoke test failed ({}): {}",
@@ -1017,6 +1094,9 @@ where
         if let Err(err) = smoke_res {
             log::warn!("[local_models] llama-server {variant_name} smoke check failed: {err}");
             let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+            if err.to_string().contains("0xC0000135") {
+                return Err(err);
+            }
             last_variant_err = Some(err);
             continue;
         }
@@ -1044,12 +1124,26 @@ where
                 )));
             }
         }
-        tokio::fs::rename(&staging_dir, &install_dir)
-            .await
-            .map_err(|e| {
-                let _ = std::fs::remove_dir_all(&staging_dir);
-                AppError::io(&install_dir, e)
-            })?;
+        let rename_delays_ms = [150_u64, 300, 500, 800, 1200];
+        let mut rename_err = None;
+        for attempt in 0..=rename_delays_ms.len() {
+            match tokio::fs::rename(&staging_dir, &install_dir).await {
+                Ok(()) => {
+                    rename_err = None;
+                    break;
+                }
+                Err(err) => {
+                    rename_err = Some(err);
+                    if attempt < rename_delays_ms.len() {
+                        tokio::time::sleep(Duration::from_millis(rename_delays_ms[attempt])).await;
+                    }
+                }
+            }
+        }
+        if let Some(err) = rename_err {
+            let _ = std::fs::remove_dir_all(&staging_dir);
+            return Err(AppError::io(&install_dir, err));
+        }
 
         let exe_path = install_dir.join(&rel_str);
         atomic_write_json(
@@ -1131,6 +1225,8 @@ where
 
     for _ in 0..60 {
         if cancel.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
             return Err(AppError::Message("Deploy cancelled by user".to_string()));
         }
         if let Ok(Some(status)) = child.try_wait() {
@@ -1145,17 +1241,25 @@ where
         }
         if let Ok(resp) = client.get(OLLAMA_TAGS_URL).send().await {
             if resp.status().is_success() {
+                #[cfg(unix)]
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
                 return Ok(());
             }
         }
         tokio::select! {
             _ = cancel.cancelled() => {
+                let _ = child.kill();
+                let _ = child.wait();
                 return Err(AppError::Message("Deploy cancelled by user".to_string()));
             }
             _ = tokio::time::sleep(Duration::from_millis(500)) => {}
         }
     }
 
+    let _ = child.kill();
+    let _ = child.wait();
     Err(AppError::Message(format!(
         "Ollama daemon did not become ready within 30s (logs: {})",
         log_path.display()

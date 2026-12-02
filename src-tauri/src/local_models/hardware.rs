@@ -151,20 +151,57 @@ pub fn resolve_binary_path(bin: &str) -> Option<String> {
     None
 }
 
+fn probe_tool_version(program: &str, version_arg: &str) -> Option<String> {
+    let mut cmd = Command::new(program);
+    cmd.arg(version_arg);
+    #[cfg(target_os = "linux")]
+    if let Some(parent) = std::path::Path::new(program).parent() {
+        let mut paths = vec![parent.to_path_buf()];
+        if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("LD_LIBRARY_PATH", joined);
+        }
+    }
+    apply_no_window(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let first_non_empty = |text: &str| -> Option<String> {
+        text.lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(str::to_string)
+    };
+    if let Some(line) = first_non_empty(&stdout) {
+        return Some(line);
+    }
+    if let Some(line) = stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| l.to_ascii_lowercase().contains("version:"))
+    {
+        return Some(line.to_string());
+    }
+    Some(first_non_empty(&stderr).unwrap_or_default())
+}
+
 fn detect_tool_binary(engine: LocalEngine, bin: &str, version_arg: &str) -> EngineAvailabilityDto {
     let path_opt = resolve_binary_path(bin);
 
-    let version = path_opt
+    let probed = path_opt
         .as_deref()
-        .and_then(|p| run_command_stdout(p, &[version_arg]))
-        .map(|line| line.lines().next().unwrap_or("").trim().to_string())
-        .filter(|s| !s.is_empty());
+        .and_then(|p| probe_tool_version(p, version_arg));
 
     EngineAvailabilityDto {
         engine,
-        installed: version.is_some(),
+        installed: probed.is_some(),
         running: false,
-        version,
+        version: probed.filter(|s| !s.is_empty()),
         executable_path: path_opt,
     }
 }
@@ -366,6 +403,8 @@ fn infer_nvidia_sku_id(gpus: &[GpuDescriptorDto]) -> Option<String> {
         Some("nvidia-rtx-5090-32g".to_string())
     } else if lower.contains("4090") {
         Some("nvidia-rtx-4090-24g".to_string())
+    } else if lower.contains("3090") {
+        Some("nvidia-rtx-3090-24g".to_string())
     } else if lower.contains("a100") && first.total_vram_gb >= 75.0 {
         Some("nvidia-a100-sxm4-80g".to_string())
     } else {
@@ -473,9 +512,21 @@ pub fn probe_local_device() -> DeviceNodeDto {
             "nvidia-smi",
             &["--query-compute-apps=gpu_uuid,pid", "--format=csv,noheader"],
         );
+        let managed_pids: HashSet<u32> = super::discovery::load_persisted_services()
+            .into_iter()
+            .filter(|rec| !rec.is_remote)
+            .filter_map(|rec| rec.pid)
+            .collect();
         let gpus = nvidia_out
             .as_deref()
-            .map(|raw| parse_nvidia_smi_probe(raw, apps_out.as_deref().unwrap_or("")))
+            .map(|raw| {
+                let apps = apps_out.as_deref().unwrap_or("");
+                if managed_pids.is_empty() {
+                    parse_nvidia_smi_probe(raw, apps)
+                } else {
+                    parse_nvidia_smi_probe_excluding_pids(raw, apps, &managed_pids)
+                }
+            })
             .unwrap_or_default();
         let sys_ram_gb = detect_host_ram_gb();
         let total_vram: f64 = gpus.iter().map(|g| g.total_vram_gb).sum();
@@ -496,7 +547,12 @@ pub fn probe_local_device() -> DeviceNodeDto {
                     in_use_by_external: g.in_use_by_external,
                 })
                 .collect();
-            calc_vram_budget_from_gpus(&slots)
+            let idle_budget = calc_vram_budget_from_gpus(&slots);
+            if idle_budget <= 0.0 && gpus.len() == 1 {
+                ((gpus[0].free_vram_gb * 0.90) * 10.0).round() / 10.0
+            } else {
+                idle_budget
+            }
         };
         let vendor = if gpus.is_empty() {
             fallback_vendor
@@ -891,15 +947,22 @@ pub fn classify_ssh_error(raw: &str, target: &str) -> String {
             "SSH authentication failed for {target}: CC Switch connects non-interactively using SSH keys; configure key login (ssh-copy-id) or ~/.ssh/config."
         )
     } else if lower.contains("remote host identification has changed") {
-        let host = target
-            .split('@')
-            .next_back()
-            .unwrap_or(target)
-            .split(':')
-            .next()
-            .unwrap_or(target);
+        let keygen_target = match parse_ssh_target(target) {
+            Ok((clean, port)) => {
+                let host = clean
+                    .split('@')
+                    .next_back()
+                    .unwrap_or(&clean)
+                    .trim_matches(|c| c == '[' || c == ']');
+                match port {
+                    Some(p) => format!("\"[{host}]:{p}\""),
+                    None => host.to_string(),
+                }
+            }
+            Err(_) => target.split('@').next_back().unwrap_or(target).to_string(),
+        };
         format!(
-            "SSH host key changed for {target}. If the server was rebuilt, run: ssh-keygen -R {host}"
+            "SSH host key changed for {target}. If the server was rebuilt, run: ssh-keygen -R {keygen_target}"
         )
     } else if lower.contains("host key verification failed") {
         format!(
@@ -1080,10 +1143,11 @@ pub fn probe_ssh_device_snapshot(
         parse_nvidia_smi_probe_excluding_pids(&gpu_raw, &apps_raw, &managed_pids)
     };
     let total_vram_gb: f64 = gpus.iter().map(|g| g.total_vram_gb).sum();
+    let is_darwin = os_raw.eq_ignore_ascii_case("Darwin");
     let sys_mem_gb = mem_raw
         .parse::<f64>()
         .map(|v| {
-            if v > 1_000_000_000.0 {
+            if is_darwin {
                 v / (1024.0 * 1024.0 * 1024.0)
             } else {
                 v / (1024.0 * 1024.0)
@@ -1133,7 +1197,11 @@ pub fn probe_ssh_device_snapshot(
         || eng_lines.contains("nvidia_ctk");
     let docker_gpu_ready = docker_accessible && has_nvidia_runtime && !gpus.is_empty();
 
-    let runtime_warning = if !gpus.is_empty() && !docker_gpu_ready {
+    let runtime_warning = if gpus.is_empty() {
+        Some(format!(
+            "No NVIDIA GPU was detected on {clean_target}. Remote SSH deployment currently requires an NVIDIA GPU with Docker and NVIDIA Container Toolkit."
+        ))
+    } else if !docker_gpu_ready {
         let mut alt = Vec::new();
         if eng_lines.contains("podman") {
             alt.push("podman");

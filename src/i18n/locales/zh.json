@@ -5437,6 +5437,7 @@
       "searchPlaceholder": "搜索模型名称...",
       "filterAll": "全部",
       "filterFitOnly": "仅看本机可跑",
+      "emptySearch": "没有匹配的模型",
       "memoryNeededVsAvailable": "需约 {{needed}} GB / 可用 {{available}} GB"
     },
     "bind": {

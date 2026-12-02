@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
-import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
   AlertTriangle,
@@ -9,19 +7,25 @@ import {
   Loader2,
   RefreshCw,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import type { AppId } from "@/lib/api";
 import {
   localModelsApi,
   type BindableAppId,
-  type DeployProgressEvent,
-  type DeployRequest,
   type DeviceNode,
   type DiscoverModel,
   type LocalService,
 } from "@/lib/api/localModels";
 import {
-  localModelsKeys,
+  isTerminalDeployStage,
+  seedDeployStart,
+  setDeploySheetOpen,
+  setLastDeployRequest,
+  syncActiveDeploys,
+  useLocalModelsDeployEvents,
+  useLocalModelsDeployState,
+} from "@/lib/localModels/deployStore";
+import {
   useAddSshDeviceMutation,
   useBindLocalToolsMutation,
   useLocalModelsOverviewQuery,
@@ -60,17 +64,19 @@ import { SshDeviceDialog } from "./SshDeviceDialog";
 
 type LocalModelsTab = "discover" | "models";
 
-function isTerminalDeployStage(stage: DeployProgressEvent["stage"]): boolean {
-  return stage === "ready" || stage === "failed" || stage === "cancelled";
-}
-
 interface LocalModelsPageProps {
   onNavigateToApp: (app: AppId) => void;
 }
 
 export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
+  useLocalModelsDeployEvents();
+  const {
+    progress: deployProgress,
+    lastRequest: lastDeployRequest,
+    sheetOpen: deployOpen,
+  } = useLocalModelsDeployState();
+
   const {
     data: overview,
     isLoading,
@@ -105,14 +111,6 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
     null,
   );
 
-  const [deployOpen, setDeployOpen] = useState(false);
-  const deployOpenRef = useRef(false);
-  deployOpenRef.current = deployOpen;
-
-  const [deployProgress, setDeployProgress] =
-    useState<DeployProgressEvent | null>(null);
-  const [lastDeployRequest, setLastDeployRequest] =
-    useState<DeployRequest | null>(null);
   const [busyServiceIds, setBusyServiceIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -122,57 +120,8 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
   const [removeTarget, setRemoveTarget] = useState<LocalService | null>(null);
 
   useEffect(() => {
-    const active = overview?.activeDeploys?.[0];
-    if (!active) return;
-    setDeployProgress((prev) => {
-      if (
-        !prev ||
-        (isTerminalDeployStage(prev.stage) && !deployOpenRef.current)
-      ) {
-        return active;
-      }
-      return prev;
-    });
+    syncActiveDeploys(overview?.activeDeploys);
   }, [overview?.activeDeploys]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    void listen<DeployProgressEvent>(
-      "local-models://deploy-progress",
-      (event) => {
-        if (cancelled) return;
-        const payload = event.payload;
-        setDeployProgress(payload);
-        if (payload.stage === "ready") {
-          void queryClient.invalidateQueries({
-            queryKey: localModelsKeys.overview,
-          });
-          void queryClient.invalidateQueries({ queryKey: ["providers"] });
-          void queryClient.invalidateQueries({ queryKey: ["proxyStatus"] });
-          void queryClient.invalidateQueries({
-            queryKey: ["proxyTakeoverStatus"],
-          });
-          void refetch();
-          if (!deployOpenRef.current) {
-            toast.success(t("localModels.deploy.backgroundReadyToast"));
-          }
-        } else if (payload.stage === "failed" && !deployOpenRef.current) {
-          toast.error(payload.error ?? t("localModels.deploy.stageFailed"));
-        }
-      },
-    ).then((fn) => {
-      if (cancelled) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, [queryClient, refetch, t]);
 
   const devices = overview?.devices ?? [];
   const activeDeviceId = overview?.activeDeviceId ?? "local";
@@ -271,7 +220,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
     try {
       const started = await startDeploy.mutateAsync(params);
       setInstallOpen(false);
-      setDeployProgress({
+      seedDeployStart({
         jobId: started.jobId,
         modelId: params.modelId,
         recipeId: params.recipeId,
@@ -285,7 +234,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
         message: t("localModels.deploy.stagePreparing"),
         error: null,
       });
-      setDeployOpen(true);
+      setDeploySheetOpen(true);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     }
@@ -414,7 +363,9 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
                 <div className="flex min-w-0 items-center gap-2.5 text-body">
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin text-action-text" />
                   <span className="truncate font-medium text-fg-1">
-                    {deployProgress.modelId}
+                    {discoverModels.find(
+                      (m) => m.modelId === deployProgress.modelId,
+                    )?.displayName ?? deployProgress.modelId}
                   </span>
                   <span className="text-caption text-fg-2">
                     {deployProgress.message ??
@@ -430,7 +381,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
                   <Button
                     variant="neutral"
                     size="compact"
-                    onClick={() => setDeployOpen(true)}
+                    onClick={() => setDeploySheetOpen(true)}
                   >
                     {t("localModels.deploy.viewProgress")}
                   </Button>
@@ -584,7 +535,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
 
       <DeployProgressSheet
         open={deployOpen}
-        onOpenChange={setDeployOpen}
+        onOpenChange={setDeploySheetOpen}
         progress={deployProgress}
         onCancelDeploy={(jobId) => {
           void localModelsApi.cancelDeploy(jobId).catch((err) => {
@@ -673,7 +624,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
           if (!open) setRemoveSshTarget(null);
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent zIndex="alert" className="max-w-md">
           <DialogHeader>
             <DialogTitle>
               {t("localModels.ssh.removeConfirmTitle", {

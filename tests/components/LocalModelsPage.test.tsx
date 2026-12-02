@@ -11,16 +11,25 @@ import { BindToolsDialog } from "@/components/local-models/BindToolsDialog";
 import { DeployProgressSheet } from "@/components/local-models/DeployProgressSheet";
 import { InstallRecipeSheet } from "@/components/local-models/InstallRecipeSheet";
 import { LocalModelsPage } from "@/components/local-models/LocalModelsPage";
+import { MoreModelsSheet } from "@/components/local-models/MoreModelsSheet";
 import { MyModelsList } from "@/components/local-models/MyModelsList";
+import { ParetoChart } from "@/components/local-models/ParetoChart";
 import { RemoveModelDialog } from "@/components/local-models/RemoveModelDialog";
 import { ServiceDetailSheet } from "@/components/local-models/ServiceDetailSheet";
 import {
   localModelsApi,
+  type DeployProgressEvent,
   type DiscoverModel,
   type LocalModelsOverview,
   type LocalService,
 } from "@/lib/api/localModels";
+import {
+  resetDeployStore,
+  useLocalModelsDeployEvents,
+} from "@/lib/localModels/deployStore";
 import { CLOUD_BASELINE } from "@/lib/localModels/pareto";
+import { toast } from "sonner";
+import { emitTauriEvent } from "../msw/tauriMocks";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -269,6 +278,7 @@ function renderPage() {
 describe("LocalModelsPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    resetDeployStore();
     vi.spyOn(localModelsApi, "getOverview").mockResolvedValue(MOCK_OVERVIEW);
   });
 
@@ -639,7 +649,7 @@ describe("LocalModelsPage", () => {
 
     renderPage();
     const banner = await screen.findByTestId("active-deploy-banner");
-    expect(banner).toHaveTextContent("qwen3-8b");
+    expect(banner).toHaveTextContent("Qwen3-8B");
     expect(banner).toHaveTextContent("48%");
 
     const noFitModel: DiscoverModel = {
@@ -778,6 +788,7 @@ describe("LocalModelsPage", () => {
       ...MOCK_OVERVIEW.services[0],
       sourceId: "ccs-local:llamacpp-local-qwen3-8b",
       engine: "llama_cpp",
+      managed: true,
       isRemote: false,
       status: "tunnelDisconnected",
       boundTools: [
@@ -816,5 +827,168 @@ describe("LocalModelsPage", () => {
     expect(
       screen.getByTestId(`start-service-${localLlamaService.sourceId}`),
     ).toHaveTextContent("localModels.actions.reconnectTunnel");
+  });
+
+  it("handles ParetoChart 0->N hooks transition, alert z-index, BindTools unsaved preservation, MoreModels empty state, and background deploy persistence", async () => {
+    const paretoView = render(
+      <ParetoChart
+        models={[]}
+        hoveredModelId={null}
+        onHoverModel={vi.fn()}
+        onSelectModel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("localModels.discover.empty")).toBeInTheDocument();
+    paretoView.rerender(
+      <ParetoChart
+        models={MOCK_OVERVIEW.discoverModels}
+        hoveredModelId={null}
+        onHoverModel={vi.fn()}
+        onSelectModel={vi.fn()}
+      />,
+    );
+    expect(paretoView.container.querySelector("svg")).toBeInTheDocument();
+    paretoView.unmount();
+
+    const baseService = {
+      ...MOCK_OVERVIEW.services[0],
+      managed: true,
+      engine: "llama_cpp" as const,
+      sourceId: "ccs-local:llamacpp-local-test",
+    };
+    const removeView = render(
+      <RemoveModelDialog
+        open
+        onOpenChange={vi.fn()}
+        service={baseService}
+        isSubmitting={false}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("dialog")).toHaveClass("z-[60]");
+    removeView.unmount();
+
+    const bindView = render(
+      <BindToolsDialog
+        open
+        onOpenChange={vi.fn()}
+        service={baseService}
+        isSubmitting={false}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const claudeBox = screen.getByTestId("bind-tool-checkbox-claude");
+    expect(claudeBox).not.toBeChecked();
+    fireEvent.click(claudeBox);
+    expect(claudeBox).toBeChecked();
+    bindView.rerender(
+      <BindToolsDialog
+        open
+        onOpenChange={vi.fn()}
+        service={{ ...baseService }}
+        isSubmitting={false}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("bind-tool-checkbox-claude")).toBeChecked();
+    bindView.unmount();
+
+    const moreView = render(
+      <MoreModelsSheet
+        open
+        onOpenChange={vi.fn()}
+        models={MOCK_OVERVIEW.discoverModels}
+        onSelectInstall={vi.fn()}
+        onManageInstalled={vi.fn()}
+      />,
+    );
+    const searchInput = screen.getByPlaceholderText(
+      "localModels.more.searchPlaceholder",
+    );
+    fireEvent.change(searchInput, {
+      target: { value: "non-existent-model-xyz" },
+    });
+    expect(
+      screen.getByText("localModels.more.emptySearch"),
+    ).toBeInTheDocument();
+    moreView.rerender(
+      <MoreModelsSheet
+        open={false}
+        onOpenChange={vi.fn()}
+        models={MOCK_OVERVIEW.discoverModels}
+        onSelectInstall={vi.fn()}
+        onManageInstalled={vi.fn()}
+      />,
+    );
+    moreView.rerender(
+      <MoreModelsSheet
+        open
+        onOpenChange={vi.fn()}
+        models={MOCK_OVERVIEW.discoverModels}
+        onSelectInstall={vi.fn()}
+        onManageInstalled={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByPlaceholderText("localModels.more.searchPlaceholder"),
+    ).toHaveValue("");
+    moreView.unmount();
+
+    vi.spyOn(localModelsApi, "startDeploy").mockResolvedValue({
+      jobId: "bg-job-1",
+      sourceId: "ccs-local:llamacpp-local-qwen3-8b",
+    });
+
+    function AppDeployShell({ showPage }: { showPage: boolean }) {
+      useLocalModelsDeployEvents();
+      return showPage ? <LocalModelsPage onNavigateToApp={vi.fn()} /> : null;
+    }
+
+    const shellClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const shell = render(
+      <QueryClientProvider client={shellClient}>
+        <AppDeployShell showPage />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByTestId("install-model-qwen3-8b"));
+    fireEvent.click(screen.getByTestId("confirm-deploy-btn"));
+    await waitFor(() => {
+      expect(screen.getByText("localModels.deploy.title")).toBeInTheDocument();
+    });
+
+    const closeBtn = screen.getByLabelText("common.close");
+    fireEvent.click(closeBtn);
+    expect(await screen.findByTestId("active-deploy-banner")).toHaveTextContent(
+      "Qwen3-8B",
+    );
+
+    shell.rerender(
+      <QueryClientProvider client={shellClient}>
+        <AppDeployShell showPage={false} />
+      </QueryClientProvider>,
+    );
+
+    const readyPayload: DeployProgressEvent = {
+      jobId: "bg-job-1",
+      modelId: "qwen3-8b",
+      recipeId: "llamacpp-q4km",
+      engine: "llama_cpp",
+      sourceId: "ccs-local:llamacpp-local-qwen3-8b",
+      stage: "ready",
+      progressPct: 100,
+      message: "Ready",
+      error: null,
+      boundTools: ["claude"],
+    };
+    emitTauriEvent("local-models://deploy-progress", readyPayload);
+
+    await waitFor(() => {
+      expect(vi.mocked(toast.success)).toHaveBeenCalledWith(
+        "localModels.deploy.backgroundReadyToast",
+      );
+    });
+    shell.unmount();
   });
 });

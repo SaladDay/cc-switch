@@ -210,7 +210,8 @@ fn embedded_catalog_loads_and_scores_device() {
         engines: Vec::new(),
     };
     let models = discover_models_for_device(&device, &[]);
-    assert_eq!(models.len(), 16);
+    assert_eq!(models.len(), 15);
+    assert!(!models.iter().any(|m| m.model_id == "deepseek-r1-0528"));
     assert!(models.iter().any(|m| m.is_pareto));
     assert!(models.iter().any(|m| m.fit_status == FitStatus::Fit));
     assert!(models.iter().any(|m| m.fit_status == FitStatus::NoFit));
@@ -1132,7 +1133,7 @@ fn desktop_catalog_offers_gguf_for_all_14_models_and_excludes_vllm_on_local() {
         engines: Vec::new(),
     };
     let models = discover_models_for_device(&win_desktop, &[]);
-    assert_eq!(models.len(), 16);
+    assert_eq!(models.len(), 15);
     let gguf_models = models
         .iter()
         .filter(|m| {
@@ -1143,11 +1144,9 @@ fn desktop_catalog_offers_gguf_for_all_14_models_and_excludes_vllm_on_local() {
         .count();
     assert_eq!(gguf_models, 15);
     for m in &models {
-        if m.model_id != "deepseek-r1-0528" {
-            assert_ne!(m.recommended_engine, LocalEngine::Vllm);
-            assert_ne!(m.recommended_engine, LocalEngine::Sglang);
-            assert_eq!(m.recommended_engine, LocalEngine::LlamaCpp);
-        }
+        assert_ne!(m.recommended_engine, LocalEngine::Vllm);
+        assert_ne!(m.recommended_engine, LocalEngine::Sglang);
+        assert_eq!(m.recommended_engine, LocalEngine::LlamaCpp);
     }
 }
 
@@ -2233,5 +2232,279 @@ fn parse_macos_scutil_proxy_keeps_socks5h_when_http_enabled_without_https() {
             https_proxy: None,
             all_proxy: Some("socks5h://127.0.0.1:7891".to_string()),
         }
+    );
+}
+
+#[test]
+fn sanitize_ollama_variant_handles_latest_and_upgrades_idempotently() {
+    use crate::local_models::runtime::sanitize_ollama_coding_variant_name;
+    assert_eq!(
+        sanitize_ollama_coding_variant_name("llama3:latest", 65_536),
+        "llama3-64k"
+    );
+    assert_eq!(
+        sanitize_ollama_coding_variant_name("llama3-64k:latest", 131_072),
+        "llama3-128k"
+    );
+    assert_eq!(
+        sanitize_ollama_coding_variant_name("qwen2.5-coder:32b", 65_536),
+        "qwen2.5-coder:32b-64k"
+    );
+    assert_eq!(
+        sanitize_ollama_coding_variant_name("qwen2.5-coder:32b-64k", 131_072),
+        "qwen2.5-coder:32b-128k"
+    );
+}
+
+#[test]
+fn docker_args_hardening_sets_tmp_home_filters_loopback_proxy_and_clamps_util() {
+    assert_eq!(DEFAULT_VLLM_IMAGE, "vllm/vllm-openai:v0.11.0");
+    let args = build_docker_run_args(&RemoteDockerLaunchSpec {
+        source_id: "ccs-local:vllm-ssh-test-model".to_string(),
+        engine: LocalEngine::Vllm,
+        model_repo: "RedHatAI/Qwen2.5-Coder-32B-Instruct-FP8-dynamic".to_string(),
+        container_name: "ccs-vllm-test".to_string(),
+        remote_port: None,
+        context_tokens: 65_536,
+        gpu_indices: vec![0],
+        gpu_uuids: Vec::new(),
+        hf_cache_host_dir: None,
+        remote_uid_gid: Some((1000, 1000)),
+        hf_endpoint: None,
+        http_proxy: Some("http://127.0.0.1:7890".to_string()),
+        hf_token: None,
+        registry_mirror: None,
+        gpu_memory_utilization: Some(0.45),
+        launch_template: None,
+    })
+    .expect("docker args");
+    assert!(args.contains(&"HOME=/tmp".to_string()));
+    assert!(args.contains(&"HF_HOME=/tmp/hf".to_string()));
+    assert!(!args.iter().any(|a| a.contains("127.0.0.1:7890")));
+    assert!(args
+        .windows(2)
+        .any(|w| w == ["--gpu-memory-utilization", "0.45"]));
+}
+
+#[test]
+fn discover_models_prioritizes_deployable_engines_and_does_not_leak_sku_rec_across_recipes() {
+    let mac = DeviceNodeDto {
+        device_id: "local".to_string(),
+        display_name: "Mac M3 Pro 36 GB".to_string(),
+        kind: DeviceKind::Local,
+        vendor: HardwareVendor::Apple,
+        os_family: OsFamily::Macos,
+        matched_sku_id: Some("apple-m3-pro-36g".to_string()),
+        ssh_target: None,
+        reachable: true,
+        error_message: None,
+        runtime_warning: None,
+        memory_pool_gb: 28.0,
+        total_memory_gb: 36.0,
+        memory_bandwidth_gbps: 150.0,
+        gpus: Vec::new(),
+        engines: Vec::new(),
+    };
+    let models = discover_models_for_device(&mac, &[]);
+    for m in &models {
+        for opt in &m.install_options {
+            assert!(
+                !matches!(opt.engine, LocalEngine::Vllm | LocalEngine::Sglang),
+                "Local Mac must never fall back to vLLM/SGLang in '{}'",
+                m.model_id
+            );
+        }
+        if m.fit_status != FitStatus::NoFit
+            && m.install_options
+                .iter()
+                .any(|o| o.fit_status != FitStatus::NoFit && o.engine == LocalEngine::LlamaCpp)
+            && m.install_options
+                .iter()
+                .any(|o| o.engine != LocalEngine::LlamaCpp && !o.engine_installed)
+        {
+            assert!(
+                m.recommended_engine == LocalEngine::LlamaCpp
+                    || m.install_options[0].engine_installed,
+                "Model '{}' should recommend deployable llama_cpp or installed engine, got {:?}",
+                m.model_id,
+                m.recommended_engine
+            );
+            assert!(
+                !m.has_verified_benchmark || m.install_options[0].recipe_id == "mlx-4bit",
+                "Verified benchmark flag must not leak onto non-matching recipe for '{}'",
+                m.model_id
+            );
+        }
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn bind_claude_with_zero_providers_never_promotes_local_row_to_direct() {
+    let _home = TempUserHome::new();
+    let db = Arc::new(Database::memory().expect("in-memory db"));
+    let state = AppState::new(db);
+
+    let svc = sample_service(
+        LocalEngine::LlamaCpp,
+        "http://127.0.0.1:18080/v1",
+        "qwen3-8b",
+        65_536,
+    );
+    let (settings_cfg, _) =
+        build_local_provider_payload(&AppType::Claude, &svc, ContextTokens::K64).expect("payload");
+    assert_eq!(
+        settings_cfg["env"]["ANTHROPIC_BASE_URL"],
+        "http://127.0.0.1:18080"
+    );
+    assert_eq!(settings_cfg["env"]["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "8192");
+
+    let (_bindings, _warnings) = apply_bindings_for_service(&state, &svc, &[BindableAppId::Claude])
+        .await
+        .expect("bind zero-provider claude");
+    assert!(
+        crate::mode::current::direct_provider(&state.db, &AppType::Claude)
+            .expect("direct")
+            .is_none(),
+        "Binding a local model when Claude has 0 cloud providers must not set local row as Direct"
+    );
+
+    unbind_and_cleanup_source(&state, &svc.source_id, true)
+        .await
+        .expect("cleanup");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn gguf_precheck_skips_http_when_part_complete_and_preserves_truncated_part() {
+    use sha2::{Digest, Sha256};
+
+    let _home = TempUserHome::new();
+    let payload = b"GGUF-COMPLETE-PAYLOAD-1234567890".to_vec();
+    let mut hasher = Sha256::new();
+    hasher.update(&payload);
+    let sha_hex: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let total_len = payload.len() as u64;
+
+    let tree_resp = serde_json::json!([
+        {
+            "type": "file",
+            "path": "model-Q4_K_M.gguf",
+            "size": total_len,
+            "lfs": { "oid": sha_hex, "size": total_len }
+        }
+    ]);
+
+    #[derive(Clone)]
+    struct MockState {
+        tree: Value,
+        hits: Arc<Mutex<u32>>,
+        mode: Arc<Mutex<&'static str>>,
+    }
+
+    async fn tree_handler(AxumState(st): AxumState<MockState>) -> Json<Value> {
+        Json(st.tree)
+    }
+
+    async fn gguf_handler(AxumState(st): AxumState<MockState>) -> Response {
+        let mut h = st.hits.lock().await;
+        *h += 1;
+        let mode = *st.mode.lock().await;
+        if mode == "bad_range" {
+            Response::builder()
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header("Content-Range", "bytes 0-3/32")
+                .body(Body::from("GGUF"))
+                .unwrap()
+        } else if mode == "truncated" {
+            Response::builder()
+                .status(StatusCode::OK)
+                .body(Body::from("GGUF-SHORT"))
+                .unwrap()
+        } else {
+            Response::builder()
+                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                .body(Body::empty())
+                .unwrap()
+        }
+    }
+
+    let st = MockState {
+        tree: tree_resp,
+        hits: Arc::new(Mutex::new(0)),
+        mode: Arc::new(Mutex::new("truncated")),
+    };
+    let app = Router::new()
+        .route(
+            "/api/models/test-org/test-repo/tree/main",
+            get(tree_handler),
+        )
+        .route(
+            "/test-org/test-repo/resolve/main/model-Q4_K_M.gguf",
+            get(gguf_handler),
+        )
+        .with_state(st.clone());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let base = format!("http://{addr}");
+
+    let err = download_gguf_recipe(
+        "qwen3-8b",
+        "llamacpp-q4km",
+        "test-org/test-repo",
+        Some("*Q4_K_M*.gguf"),
+        Some(std::slice::from_ref(&base)),
+        &CancellationToken::never(),
+        |_, _| {},
+    )
+    .await
+    .expect_err("truncated stream must fail");
+    assert!(err.to_string().contains("ended early"));
+
+    let part_file =
+        crate::local_models::gguf_downloader::managed_model_dir("qwen3-8b", "llamacpp-q4km")
+            .join("model-Q4_K_M.gguf.part");
+    assert!(part_file.is_file(), "truncated .part must be preserved");
+
+    *st.hits.lock().await = 0;
+    *st.mode.lock().await = "500";
+    tokio::fs::write(&part_file, &payload)
+        .await
+        .expect("seed complete part");
+    let final_path = download_gguf_recipe(
+        "qwen3-8b",
+        "llamacpp-q4km",
+        "test-org/test-repo",
+        Some("*Q4_K_M*.gguf"),
+        Some(&[base]),
+        &CancellationToken::never(),
+        |_, _| {},
+    )
+    .await
+    .expect("complete .part must verify without HTTP GET");
+    assert_eq!(*st.hits.lock().await, 0);
+    assert!(final_path.is_file());
+    assert!(final_path.with_extension("gguf.sha256").is_file());
+}
+
+#[test]
+#[serial_test::serial]
+fn opencode_remove_provider_clears_matching_default_model() {
+    let _home = TempUserHome::new();
+    crate::opencode_config::set_default_model("local-qwen/qwen3-8b").expect("set default");
+    crate::opencode_config::remove_provider("local-qwen").expect("remove provider");
+    assert_eq!(
+        crate::opencode_config::get_default_model().expect("get default"),
+        None
     );
 }

@@ -653,6 +653,18 @@ fn direct_or_empty<P>(
 /// 否则客户端会一直指着已经不在的本地代理。
 fn usable_direct<'a>(app: &AppType, direct: Option<&'a Provider>) -> Option<&'a Provider> {
     direct.filter(|provider| {
+        if provider
+            .meta
+            .as_ref()
+            .and_then(|m| m.local_source.as_ref())
+            .is_some()
+        {
+            log::warn!(
+                "直连供应商 {} 是本地模型托管行，退出代理时只清空关键字段",
+                provider.id
+            );
+            return false;
+        }
         let polluted = crate::services::ProxyService::config_has_proxy_placeholder(
             app,
             &provider.settings_config,

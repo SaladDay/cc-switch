@@ -15,7 +15,7 @@ use super::CancellationToken;
 
 pub const MANAGED_LABEL: &str = "ccs.managed=true";
 pub const DEFAULT_SGLANG_IMAGE: &str = "lmsysorg/sglang:v0.5.9";
-pub const DEFAULT_VLLM_IMAGE: &str = "vllm/vllm-openai:v0.8.5.post1";
+pub const DEFAULT_VLLM_IMAGE: &str = "vllm/vllm-openai:v0.11.0";
 pub const SGLANG_CONTAINER_PORT: u16 = 30000;
 pub const VLLM_CONTAINER_PORT: u16 = 8000;
 
@@ -254,8 +254,16 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
 
     let non_root_uid_gid = spec.remote_uid_gid.filter(|(uid, _)| *uid != 0);
     if let Some((uid, gid)) = non_root_uid_gid {
-        args.push("-u".to_string());
-        args.push(format!("{uid}:{gid}"));
+        args.extend([
+            "-u".to_string(),
+            format!("{uid}:{gid}"),
+            "-e".to_string(),
+            "HOME=/tmp".to_string(),
+            "-e".to_string(),
+            "XDG_CACHE_HOME=/tmp/xdg".to_string(),
+            "-e".to_string(),
+            "TRITON_CACHE_DIR=/tmp/triton".to_string(),
+        ]);
     }
 
     if let Some(cache_dir) = clean_safe_value(spec.hf_cache_host_dir.as_deref()) {
@@ -267,12 +275,6 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
                 "HF_HOME=/cache/hf".to_string(),
                 "-e".to_string(),
                 "HUGGINGFACE_HUB_CACHE=/cache/hf/hub".to_string(),
-                "-e".to_string(),
-                "XDG_CACHE_HOME=/tmp/xdg".to_string(),
-                "-e".to_string(),
-                "TRITON_CACHE_DIR=/tmp/triton".to_string(),
-                "-e".to_string(),
-                "HOME=/tmp".to_string(),
             ]);
         } else {
             args.extend([
@@ -280,13 +282,22 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
                 format!("{cache_dir}:/root/.cache/huggingface"),
             ]);
         }
+    } else if non_root_uid_gid.is_some() {
+        args.extend([
+            "-e".to_string(),
+            "HF_HOME=/tmp/hf".to_string(),
+            "-e".to_string(),
+            "HUGGINGFACE_HUB_CACHE=/tmp/hf/hub".to_string(),
+        ]);
     }
 
     if let Some(hf_ep) = clean_safe_value(spec.hf_endpoint.as_deref()) {
         args.push("-e".to_string());
         args.push(format!("HF_ENDPOINT={hf_ep}"));
     }
-    if let Some(proxy) = clean_safe_value(spec.http_proxy.as_deref()) {
+    if let Some(proxy) = clean_safe_value(spec.http_proxy.as_deref())
+        .filter(|url| !crate::proxy::http_client::is_loopback_url(url))
+    {
         args.extend([
             "-e".to_string(),
             format!("HTTP_PROXY={proxy}"),
@@ -318,7 +329,7 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
         }
     }
 
-    let mem_fraction = spec.gpu_memory_utilization.map(|v| v.clamp(0.70, 0.88));
+    let mem_fraction = spec.gpu_memory_utilization.map(|v| v.clamp(0.20, 0.90));
     match spec.engine {
         LocalEngine::Sglang => {
             args.extend([
@@ -541,17 +552,47 @@ pub async fn probe_remote_hf_cache_dir(
     preferred_dir: Option<&str>,
 ) -> Result<Option<String>, AppError> {
     if let Some(custom) = clean_safe_value(preferred_dir) {
-        let cmd =
-            build_ssh_remote_command(&["mkdir".to_string(), "-p".to_string(), custom.to_string()]);
-        let (ok, _, stderr) =
-            run_ssh_command(ssh_target, &cmd, 5, &CancellationToken::never()).await?;
-        if !ok {
+        let resolved_custom = if custom == "~" || custom.starts_with("~/") {
+            let suffix = custom.strip_prefix("~/").unwrap_or("");
+            let script = if suffix.is_empty() {
+                "sh -c 'mkdir -p \"$HOME\" && printf \"%s\" \"$HOME\"'".to_string()
+            } else {
+                format!(
+                    "sh -c 'target=\"$HOME/$1\"; mkdir -p \"$target\" && printf \"%s\" \"$target\"' sh {}",
+                    shell_quote(suffix)
+                )
+            };
+            let (ok, stdout, stderr) =
+                run_ssh_command(ssh_target, &script, 5, &CancellationToken::never()).await?;
+            if !ok {
+                return Err(AppError::Message(format!(
+                    "Failed to prepare configured remote cache directory '{custom}': {}",
+                    stderr.trim()
+                )));
+            }
+            stdout.trim().to_string()
+        } else {
+            let cmd = build_ssh_remote_command(&[
+                "mkdir".to_string(),
+                "-p".to_string(),
+                custom.to_string(),
+            ]);
+            let (ok, _, stderr) =
+                run_ssh_command(ssh_target, &cmd, 5, &CancellationToken::never()).await?;
+            if !ok {
+                return Err(AppError::Message(format!(
+                    "Failed to prepare configured remote cache directory '{custom}': {}",
+                    stderr.trim()
+                )));
+            }
+            custom.to_string()
+        };
+        if resolved_custom.is_empty() || resolved_custom.chars().any(|c| c.is_control()) {
             return Err(AppError::Message(format!(
-                "Failed to prepare configured remote cache directory '{custom}': {}",
-                stderr.trim()
+                "Invalid resolved remote cache directory for '{custom}'"
             )));
         }
-        return Ok(Some(custom.to_string()));
+        return Ok(Some(resolved_custom));
     }
 
     let script = "sh -c 'if [ -d \"$HOME/.cache/huggingface\" ]; then printf \"%s\" \"$HOME/.cache/huggingface\"; else mkdir -p \"$HOME/.cache/huggingface\" 2>/dev/null && printf \"%s\" \"$HOME/.cache/huggingface\" || true; fi'";
@@ -672,7 +713,7 @@ where
 
     let mut child = wrap
         .spawn()
-        .map_err(|e| AppError::Message(format!("Failed spawning remote docker pull: {e}")))?;
+        .map_err(|e| AppError::Message(classify_ssh_error(&e.to_string(), ssh_target)))?;
 
     let stdout_task = child.inner_mut().stdout.take().map(|out| {
         tokio::spawn(async move {
@@ -730,9 +771,10 @@ where
         None => String::new(),
     };
     if !status.success() {
+        let classified = classify_ssh_error(stderr.trim(), ssh_target);
         return Err(AppError::Message(format!(
             "Failed to pull Docker image '{image}' on {clean_target}: {}",
-            truncate_tail_utf8(stderr.trim(), 500)
+            truncate_tail_utf8(&classified, 500)
         )));
     }
     Ok(())
@@ -911,28 +953,19 @@ pub async fn open_ssh_tunnel_with_options(
         .stderr(stderr_stdio);
 
     let mut wrap = TokioCommandWrap::from(cmd);
-    if !keep_alive {
-        wrap.wrap(KillOnDrop);
-    }
     #[cfg(unix)]
     wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
     #[cfg(windows)]
     {
         let mut flags = process_wrap::tokio::CreationFlags(Default::default());
-        flags.0 .0 = if keep_alive {
-            0x08000000 | 0x00000200
-        } else {
-            0x08000000
-        };
+        flags.0 .0 = 0x08000000 | 0x00000200;
         wrap.wrap(flags);
-        if !keep_alive {
-            wrap.wrap(process_wrap::tokio::JobObject);
-        }
     }
+    let _ = keep_alive;
 
     let mut child = wrap
         .spawn()
-        .map_err(|e| AppError::Message(format!("Failed to start SSH tunnel: {e}")))?;
+        .map_err(|e| AppError::Message(classify_ssh_error(&e.to_string(), ssh_target)))?;
 
     for _ in 0..50 {
         if cancel.is_cancelled() {
@@ -941,7 +974,8 @@ pub async fn open_ssh_tunnel_with_options(
         }
         if let Ok(Some(status)) = child.try_wait() {
             let raw = std::fs::read_to_string(&log_path).unwrap_or_default();
-            let detail = truncate_tail_utf8(raw.trim(), 600);
+            let classified = classify_ssh_error(raw.trim(), ssh_target);
+            let detail = truncate_tail_utf8(&classified, 600);
             return Err(AppError::Message(if detail.is_empty() {
                 format!("SSH tunnel exited prematurely with status {status}")
             } else {

@@ -450,7 +450,7 @@ pub fn discover_models_for_device(
     });
 
     for model in models {
-        let mut recipes: Vec<&CatalogRecipe> = CATALOG
+        let recipes: Vec<&CatalogRecipe> = CATALOG
             .recipes
             .values()
             .filter(|r| {
@@ -459,13 +459,6 @@ pub fn discover_models_for_device(
                     && engine_compatible_with_device(r.engine, device)
             })
             .collect();
-        if recipes.is_empty() && device.kind == DeviceKind::Local {
-            recipes = CATALOG
-                .recipes
-                .values()
-                .filter(|r| r.status == CatalogStatus::Active && r.model_id == model.model_id)
-                .collect();
-        }
         if recipes.is_empty() {
             continue;
         }
@@ -539,10 +532,16 @@ pub fn discover_models_for_device(
             })
             .collect();
 
+        let is_auto_or_installed = |o: &ModelInstallOptionDto| {
+            device.kind == DeviceKind::Ssh
+                || o.engine == LocalEngine::LlamaCpp
+                || o.engine_installed
+        };
         options.sort_by(|a, b| {
-            a.fit_status
-                .sort_rank()
-                .cmp(&b.fit_status.sort_rank())
+            (a.fit_status == FitStatus::NoFit)
+                .cmp(&(b.fit_status == FitStatus::NoFit))
+                .then_with(|| is_auto_or_installed(b).cmp(&is_auto_or_installed(a)))
+                .then_with(|| a.fit_status.sort_rank().cmp(&b.fit_status.sort_rank()))
                 .then_with(|| b.engine_installed.cmp(&a.engine_installed))
                 .then_with(|| {
                     engine_priority_rank(a.engine, device.kind)
@@ -560,9 +559,7 @@ pub fn discover_models_for_device(
             if let Some(idx) = options.iter().position(|o| {
                 o.recipe_id == rec.recommended_recipe_id
                     && o.fit_status != FitStatus::NoFit
-                    && (device.kind == DeviceKind::Ssh
-                        || o.engine == LocalEngine::LlamaCpp
-                        || o.engine_installed)
+                    && is_auto_or_installed(o)
             }) {
                 let chosen = options.remove(idx);
                 options.insert(0, chosen);
@@ -573,7 +570,8 @@ pub fn discover_models_for_device(
         }
 
         let best = &options[0];
-        let fit_status = if let Some(rec) = sku_rec {
+        let matched_sku_rec = sku_rec.filter(|rec| best.recipe_id == rec.recommended_recipe_id);
+        let fit_status = if let Some(rec) = matched_sku_rec {
             match (best.fit_status, rec.fit_level) {
                 (FitStatus::NoFit, _) => FitStatus::NoFit,
                 (_, FitStatus::Fit | FitStatus::Tight) => rec.fit_level,
@@ -583,16 +581,18 @@ pub fn discover_models_for_device(
             best.fit_status
         };
 
-        let est_decode = sku_rec
+        let est_decode = matched_sku_rec
             .map(|r| r.est_decode_tok_s)
             .unwrap_or(best.est_decode_tok_s);
-        let safe_ctx = sku_rec
+        let safe_ctx = matched_sku_rec
             .map(|r| r.safe_auto_context_tokens)
             .unwrap_or(best.safe_context_tokens);
-        let est_vram_64k = sku_rec
+        let est_vram_64k = matched_sku_rec
             .map(|r| r.total_gb_at_64k)
             .unwrap_or(best.est_vram_gb_at_64k);
-        let has_verified_benchmark = sku_rec.map(|r| r.has_verified_benchmark).unwrap_or(false);
+        let has_verified_benchmark = matched_sku_rec
+            .map(|r| r.has_verified_benchmark)
+            .unwrap_or(false);
 
         if fit_status != FitStatus::NoFit {
             pareto_inputs.push((

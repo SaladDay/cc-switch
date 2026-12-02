@@ -5437,6 +5437,7 @@
       "searchPlaceholder": "Search models...",
       "filterAll": "All",
       "filterFitOnly": "Fits my device",
+      "emptySearch": "No matching models",
       "memoryNeededVsAvailable": "Needs ~{{needed}} GB / {{available}} GB available"
     },
     "bind": {

@@ -84,7 +84,13 @@ pub fn build_local_provider_payload(
     let source_id =
         SourceId::parse(&service.source_id).map_err(|e| AppError::InvalidInput(e.to_string()))?;
 
-    let base_root = endpoint.to_url_string();
+    let raw_root = endpoint.to_url_string();
+    let trimmed_root = raw_root.trim_end_matches('/');
+    let base_root = trimmed_root
+        .strip_suffix("/v1")
+        .unwrap_or(trimmed_root)
+        .trim_end_matches('/')
+        .to_string();
     let openai_v1 = format!("{base_root}/v1");
     let model = served.as_str();
 
@@ -104,6 +110,7 @@ pub fn build_local_provider_payload(
     let settings_config = match app {
         AppType::Claude => {
             let auto_compact = ((effective_ctx.get() as f64) * 0.85).round() as u64;
+            let max_output_tokens = (effective_ctx.get() / 8).clamp(4096, 16384);
             meta.api_format = Some("openai_chat".to_string());
             json!({
                 "env": {
@@ -115,6 +122,7 @@ pub fn build_local_provider_payload(
                     "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
                     "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
                     "CLAUDE_CODE_MAX_CONTEXT_TOKENS": effective_ctx.get().to_string(),
+                    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": max_output_tokens.to_string(),
                     "CLAUDE_CODE_AUTO_COMPACT_WINDOW": auto_compact.to_string(),
                     "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
                     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
@@ -243,10 +251,12 @@ async fn upsert_and_activate_app(
         }
         if is_additive {
             merged_meta.live_config_managed = Some(true);
+            prev.meta = Some(merged_meta);
+            ProviderService::update(state, app.clone(), Some(&orig_id), prev)?;
+        } else {
+            prev.meta = Some(merged_meta);
+            state.db.save_provider(app_str, &prev)?;
         }
-        prev.meta = Some(merged_meta);
-
-        ProviderService::update(state, app.clone(), Some(&orig_id), prev)?;
         orig_id
     } else {
         let mut candidate_id = deterministic_local_provider_id(&service.source_id);
@@ -268,10 +278,12 @@ async fn upsert_and_activate_app(
         let mut meta = local_meta;
         if is_additive {
             meta.live_config_managed = Some(true);
+            provider.meta = Some(meta);
+            ProviderService::add(state, app.clone(), provider, false)?;
+        } else {
+            provider.meta = Some(meta);
+            state.db.save_provider(app_str, &provider)?;
         }
-        provider.meta = Some(meta);
-
-        ProviderService::add(state, app.clone(), provider, false)?;
         candidate_id
     };
 
@@ -290,9 +302,13 @@ async fn upsert_and_activate_app(
     } else {
         let mode = crate::mode::current::mode_state(&app);
         let res = if mode.is_proxy() {
-            crate::mode::controller::set_route(state, &app, &provider_id)
-                .await
-                .map(|_| ())
+            if mode.routes_to(&provider_id) {
+                crate::mode::controller::resync_route(state, &app).await
+            } else {
+                crate::mode::controller::set_route(state, &app, &provider_id)
+                    .await
+                    .map(|_| ())
+            }
         } else {
             crate::mode::controller::enter_with_route(state, &app, false, Some(&provider_id)).await
         };
@@ -389,6 +405,11 @@ async fn unbind_proxy_app_from_local_provider(
     if let Some(fid) = fallback_id {
         ProviderService::switch(state, app.clone(), &fid)?;
         return Ok(None);
+    }
+
+    if direct.as_ref().is_some_and(|p| p.id == local_provider_id) {
+        let _ = crate::settings::set_current_provider(app, None);
+        let _ = state.db.set_current_provider(app.as_str(), "");
     }
 
     Ok(Some(format!(
@@ -498,13 +519,21 @@ pub async fn unbind_and_cleanup_source(
             continue;
         }
 
-        let has_other_provider = state
+        let has_other_non_local_provider = state
             .db
             .get_all_providers(app.as_str())
-            .map(|all| all.keys().any(|id| id.as_str() != row.provider_id))
+            .map(|all| {
+                all.iter().any(|(id, p)| {
+                    id.as_str() != row.provider_id
+                        && p.meta
+                            .as_ref()
+                            .and_then(|m| m.local_source.as_ref())
+                            .is_none()
+                })
+            })
             .unwrap_or(false);
 
-        if delete_db_rows && !has_other_provider {
+        if delete_db_rows && !has_other_non_local_provider {
             if crate::mode::stack::is_member(&app, &row.provider_id).unwrap_or(false) {
                 if let Err(err) =
                     crate::mode::controller::set_stack_member(state, &app, &row.provider_id, false)
@@ -518,17 +547,28 @@ pub async fn unbind_and_cleanup_source(
                     ));
                 }
             }
-            let _ = crate::settings::set_current_provider(&app, None);
-            if let Err(err) = state.db.delete_provider(app.as_str(), &row.provider_id) {
-                warnings.push(format!(
-                    "Failed deleting DB provider '{}' for {}: {err}",
-                    row.provider_id,
-                    app.as_str()
-                ));
-            }
-            if crate::mode::current::is_proxy(&app) {
+            if is_active_local_row(&state.db, &row) && crate::mode::current::is_proxy(&app) {
                 if let Err(err) = crate::mode::controller::exit(state, &app).await {
                     warnings.push(format!("Failed exiting proxy for {}: {err}", app.as_str()));
+                }
+            }
+            if crate::mode::current::direct_provider(&state.db, &app)
+                .ok()
+                .flatten()
+                .is_some_and(|p| p.id == row.provider_id)
+            {
+                let _ = crate::settings::set_current_provider(&app, None);
+                let _ = state.db.set_current_provider(app.as_str(), "");
+            }
+            if !crate::mode::current::is_referenced(&state.db, &app, &row.provider_id)
+                .unwrap_or(true)
+            {
+                if let Err(err) = state.db.delete_provider(app.as_str(), &row.provider_id) {
+                    warnings.push(format!(
+                        "Failed deleting DB provider '{}' for {}: {err}",
+                        row.provider_id,
+                        app.as_str()
+                    ));
                 }
             }
             continue;
@@ -591,14 +631,16 @@ pub async fn sync_bound_provider_endpoints(
         }
         provider.meta = Some(merged);
 
-        ProviderService::update(state, app.clone(), Some(&row.provider_id), provider)?;
-        if bindable == BindableAppId::Opencode && row.live_config_managed.unwrap_or(true) {
-            ProviderService::switch(state, app, &row.provider_id)?;
-        } else if matches!(bindable, BindableAppId::Claude | BindableAppId::Codex)
-            && is_active_local_row(&state.db, &row)
-            && crate::mode::current::is_proxy(&app)
-        {
-            let _ = crate::mode::controller::set_route(state, &app, &row.provider_id).await;
+        if bindable == BindableAppId::Opencode {
+            ProviderService::update(state, app.clone(), Some(&row.provider_id), provider)?;
+            if row.live_config_managed.unwrap_or(true) {
+                ProviderService::switch(state, app, &row.provider_id)?;
+            }
+        } else if matches!(bindable, BindableAppId::Claude | BindableAppId::Codex) {
+            state.db.save_provider(app.as_str(), &provider)?;
+            if is_active_local_row(&state.db, &row) && crate::mode::current::is_proxy(&app) {
+                let _ = crate::mode::controller::resync_route(state, &app).await;
+            }
         }
     }
 

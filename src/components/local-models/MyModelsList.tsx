@@ -184,7 +184,7 @@ export function MyModelsList({
                     >
                       {t("localModels.actions.bindTools")}
                     </Button>
-                  ) : (
+                  ) : service.managed ? (
                     <Button
                       variant="solid"
                       size="compact"
@@ -199,7 +199,7 @@ export function MyModelsList({
                         ? t("localModels.actions.reconnectTunnel")
                         : t("localModels.actions.start")}
                     </Button>
-                  )}
+                  ) : null}
 
                   <Button
                     variant="quiet"

@@ -98,8 +98,12 @@ impl LocalModelsService {
         self.backend.add_ssh_device(req).await
     }
 
-    pub async fn remove_ssh_device(&self, device_id: &str) -> Result<(), AppError> {
-        self.backend.remove_ssh_device(device_id).await
+    pub async fn remove_ssh_device(
+        &self,
+        state: &AppState,
+        device_id: &str,
+    ) -> Result<(), AppError> {
+        self.backend.remove_ssh_device(state, device_id).await
     }
 
     pub async fn start_deploy(

@@ -68,6 +68,138 @@ export function ParetoChart({
     [models],
   );
 
+  const placedLabels = useMemo(() => {
+    const placements = new Map<
+      string,
+      { x: number; y: number; anchor: "start" | "middle" | "end" }
+    >();
+    if (geometry.points.length === 0) {
+      return placements;
+    }
+    const innerW = SVG_W - PAD.left - PAD.right;
+    const innerH = SVG_H - PAD.top - PAD.bottom;
+    const toX = (speed: number) => {
+      const span = Math.max(1, geometry.xMax - geometry.xMin);
+      return PAD.left + ((speed - geometry.xMin) / span) * innerW;
+    };
+    const toY = (score: number) => {
+      const span = Math.max(1, geometry.yMax - geometry.yMin);
+      return PAD.top + (1 - (score - geometry.yMin) / span) * innerH;
+    };
+
+    const allDots = geometry.points.map((p) => ({
+      id: p.modelId,
+      cx: toX(p.speedTokS),
+      cy: toY(p.codingScore),
+    }));
+
+    const rectsOverlap = (
+      a: { x1: number; y1: number; x2: number; y2: number },
+      b: { x1: number; y1: number; x2: number; y2: number },
+    ) => !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+
+    const occupied: Array<{ x1: number; y1: number; x2: number; y2: number }> =
+      getVisibleCloudBaselines(geometry.yMin, geometry.yMax).map((anchor) => {
+        const y = toY(anchor.codingScore);
+        const estLabelW = Math.max(88, anchor.label.length * 6.3);
+        return {
+          x1: SVG_W - PAD.right - estLabelW - 14,
+          y1: y - 8,
+          x2: SVG_W - PAD.right,
+          y2: y + 6,
+        };
+      });
+
+    const ordered = [...geometry.points].sort(
+      (a, b) =>
+        Number(b.isPareto) - Number(a.isPareto) ||
+        b.codingScore - a.codingScore,
+    );
+
+    for (const pt of ordered) {
+      const cx = toX(pt.speedTokS);
+      const cy = toY(pt.codingScore);
+      const labelW = Math.max(
+        48,
+        pt.displayName.length * 7.2 + (pt.isSweetSpot ? 44 : 0),
+      );
+      const labelH = 14;
+      const nearRight = cx > SVG_W - PAD.right - 120;
+
+      const candidates: Array<{
+        x: number;
+        y: number;
+        anchor: "start" | "middle" | "end";
+      }> = pt.isPareto
+        ? [
+            {
+              x: nearRight ? cx - 8 : cx + 8,
+              y: cy - 10,
+              anchor: nearRight ? "end" : "start",
+            },
+            { x: cx, y: cy - 13, anchor: "middle" },
+            { x: cx + 10, y: cy + 4, anchor: "start" },
+          ]
+        : [
+            { x: cx, y: cy - 10, anchor: "middle" },
+            { x: cx, y: cy + 16, anchor: "middle" },
+            { x: cx + 8, y: cy + 4, anchor: "start" },
+            { x: cx - 8, y: cy + 4, anchor: "end" },
+          ];
+
+      const boxOf = (cand: {
+        x: number;
+        y: number;
+        anchor: "start" | "middle" | "end";
+      }) => {
+        const x1 =
+          cand.anchor === "start"
+            ? cand.x
+            : cand.anchor === "end"
+              ? cand.x - labelW
+              : cand.x - labelW / 2;
+        return {
+          x1,
+          y1: cand.y - labelH,
+          x2: x1 + labelW,
+          y2: cand.y + 3,
+        };
+      };
+
+      let chosen = candidates[0];
+      let chosenBox = boxOf(candidates[0]);
+
+      for (const cand of candidates) {
+        const box = boxOf(cand);
+        const outOfBounds =
+          box.x1 < PAD.left ||
+          box.x2 > SVG_W - PAD.right ||
+          box.y1 < PAD.top ||
+          box.y2 > SVG_H - PAD.bottom;
+        const hitsDot = allDots.some(
+          (d) =>
+            d.id !== pt.modelId &&
+            rectsOverlap(box, {
+              x1: d.cx - 8,
+              y1: d.cy - 8,
+              x2: d.cx + 8,
+              y2: d.cy + 8,
+            }),
+        );
+        const hitsLabel = occupied.some((o) => rectsOverlap(box, o));
+        if (!outOfBounds && !hitsDot && !hitsLabel) {
+          chosen = cand;
+          chosenBox = box;
+          break;
+        }
+      }
+
+      occupied.push(chosenBox);
+      placements.set(pt.modelId, chosen);
+    }
+    return placements;
+  }, [geometry]);
+
   if (geometry.points.length === 0) {
     if (hideEmpty) return null;
     return (
@@ -116,128 +248,6 @@ export function ParetoChart({
     const m = modelMap.get(modelId);
     if (m) onSelectModel(m);
   };
-
-  const placedLabels = useMemo(() => {
-    const innerW = SVG_W - PAD.left - PAD.right;
-    const innerH = SVG_H - PAD.top - PAD.bottom;
-    const toX = (speed: number) => {
-      const span = Math.max(1, geometry.xMax - geometry.xMin);
-      return PAD.left + ((speed - geometry.xMin) / span) * innerW;
-    };
-    const toY = (score: number) => {
-      const span = Math.max(1, geometry.yMax - geometry.yMin);
-      return PAD.top + (1 - (score - geometry.yMin) / span) * innerH;
-    };
-
-    const allDots = geometry.points.map((p) => ({
-      id: p.modelId,
-      cx: toX(p.speedTokS),
-      cy: toY(p.codingScore),
-    }));
-
-    const rectsOverlap = (
-      a: { x1: number; y1: number; x2: number; y2: number },
-      b: { x1: number; y1: number; x2: number; y2: number },
-    ) => !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
-
-    const occupied: Array<{ x1: number; y1: number; x2: number; y2: number }> =
-      getVisibleCloudBaselines(geometry.yMin, geometry.yMax).map((anchor) => {
-        const y = toY(anchor.codingScore);
-        const estLabelW = Math.max(88, anchor.label.length * 6.3);
-        return {
-          x1: SVG_W - PAD.right - estLabelW - 14,
-          y1: y - 8,
-          x2: SVG_W - PAD.right,
-          y2: y + 6,
-        };
-      });
-    const placements = new Map<
-      string,
-      { x: number; y: number; anchor: "start" | "middle" | "end" }
-    >();
-
-    const ordered = [...geometry.points].sort(
-      (a, b) =>
-        Number(b.isPareto) - Number(a.isPareto) ||
-        b.codingScore - a.codingScore,
-    );
-
-    for (const pt of ordered) {
-      const cx = toX(pt.speedTokS);
-      const cy = toY(pt.codingScore);
-      const labelW = Math.max(
-        48,
-        pt.displayName.length * 6.8 + (pt.isSweetSpot ? 34 : 0),
-      );
-      const labelH = 14;
-      const nearRight = cx > SVG_W - PAD.right - 120;
-
-      const candidates: Array<{
-        x: number;
-        y: number;
-        anchor: "start" | "middle" | "end";
-      }> = pt.isPareto
-        ? [
-            {
-              x: nearRight ? cx - 8 : cx + 8,
-              y: cy - 10,
-              anchor: nearRight ? "end" : "start",
-            },
-            { x: cx, y: cy - 13, anchor: "middle" },
-            { x: cx + 10, y: cy + 4, anchor: "start" },
-          ]
-        : [
-            { x: cx, y: cy - 10, anchor: "middle" },
-            { x: cx, y: cy + 16, anchor: "middle" },
-            { x: cx + 8, y: cy + 4, anchor: "start" },
-            { x: cx - 8, y: cy + 4, anchor: "end" },
-          ];
-
-      let chosen = candidates[0];
-      let chosenBox = { x1: 0, y1: 0, x2: 0, y2: 0 };
-
-      for (const cand of candidates) {
-        const x1 =
-          cand.anchor === "start"
-            ? cand.x
-            : cand.anchor === "end"
-              ? cand.x - labelW
-              : cand.x - labelW / 2;
-        const box = {
-          x1,
-          y1: cand.y - labelH,
-          x2: x1 + labelW,
-          y2: cand.y + 3,
-        };
-        const outOfBounds =
-          box.x1 < PAD.left ||
-          box.x2 > SVG_W - PAD.right ||
-          box.y1 < PAD.top ||
-          box.y2 > SVG_H - PAD.bottom;
-        const hitsDot = allDots.some(
-          (d) =>
-            d.id !== pt.modelId &&
-            rectsOverlap(box, {
-              x1: d.cx - 8,
-              y1: d.cy - 8,
-              x2: d.cx + 8,
-              y2: d.cy + 8,
-            }),
-        );
-        const hitsLabel = occupied.some((o) => rectsOverlap(box, o));
-        if (!outOfBounds && !hitsDot && !hitsLabel) {
-          chosen = cand;
-          chosenBox = box;
-          break;
-        }
-        chosenBox = box;
-      }
-
-      occupied.push(chosenBox);
-      placements.set(pt.modelId, chosen);
-    }
-    return placements;
-  }, [geometry]);
 
   const renderPoint = (pt: ParetoPoint) => {
     const cx = toX(pt.speedTokS);

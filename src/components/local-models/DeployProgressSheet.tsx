@@ -101,6 +101,8 @@ export function DeployProgressSheet({
 }: DeployProgressSheetProps) {
   const { t } = useTranslation();
   const lastStageRef = useRef<{ jobId: string; idx: number } | null>(null);
+  const highWaterRef = useRef<{ jobId: string; pct: number } | null>(null);
+  const testReqIdRef = useRef(0);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<LocalServiceTestResult | null>(
     null,
@@ -108,6 +110,7 @@ export function DeployProgressSheet({
   const [testError, setTestError] = useState<string | null>(null);
 
   useEffect(() => {
+    testReqIdRef.current += 1;
     setTesting(false);
     setTestResult(null);
     setTestError(null);
@@ -128,12 +131,23 @@ export function DeployProgressSheet({
       : inferStageIndexFromPct(progress.progressPct)
     : currentIdx;
 
-  const pct =
-    typeof progress.progressPct === "number"
-      ? Math.max(0, Math.min(100, progress.progressPct))
-      : isReady
-        ? 100
+  let rawPct: number;
+  if (isReady) {
+    rawPct = 100;
+  } else if (typeof progress.progressPct === "number") {
+    const prevPct =
+      highWaterRef.current?.jobId === progress.jobId
+        ? highWaterRef.current.pct
+        : 0;
+    rawPct = Math.max(prevPct, progress.progressPct);
+  } else {
+    rawPct =
+      highWaterRef.current?.jobId === progress.jobId
+        ? highWaterRef.current.pct
         : 12;
+  }
+  highWaterRef.current = { jobId: progress.jobId, pct: rawPct };
+  const pct = Math.max(0, Math.min(100, rawPct));
 
   const stageTitle = t(getStageLabelKey(progress.stage));
   const secondaryMessage =
@@ -143,18 +157,23 @@ export function DeployProgressSheet({
 
   const handleRunTest = async () => {
     if (!onTestService) return;
+    const reqId = ++testReqIdRef.current;
     setTesting(true);
     setTestError(null);
     try {
       const res = await onTestService(progress.sourceId);
+      if (testReqIdRef.current !== reqId) return;
       setTestResult(res);
       if (!res.ok && res.error) {
         setTestError(res.error);
       }
     } catch (err) {
+      if (testReqIdRef.current !== reqId) return;
       setTestError(err instanceof Error ? err.message : String(err));
     } finally {
-      setTesting(false);
+      if (testReqIdRef.current === reqId) {
+        setTesting(false);
+      }
     }
   };
 
@@ -165,7 +184,7 @@ export function DeployProgressSheet({
           <SheetTitle>{t("localModels.deploy.title")}</SheetTitle>
         </SheetHeader>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-4">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4">
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-body font-medium text-fg-1">
               <span>{stageTitle}</span>

@@ -5435,6 +5435,7 @@
       "searchPlaceholder": "Search models...",
       "filterAll": "All",
       "filterFitOnly": "Fits my device",
+      "emptySearch": "Нет подходящих моделей",
       "memoryNeededVsAvailable": "Нужно ~{{needed}} GB / доступно {{available}} GB"
     },
     "bind": {

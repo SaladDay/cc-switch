@@ -41,7 +41,7 @@ export function RemoveModelDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent zIndex="alert" className="max-w-md">
         <DialogHeader>
           <DialogTitle>
             {t("localModels.remove.title", { name: service.displayName })}

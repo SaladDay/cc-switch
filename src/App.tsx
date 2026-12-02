@@ -45,6 +45,7 @@ import { hermesApi } from "@/lib/api/hermes";
 import type { ProviderEditorSave } from "@/lib/api/providers";
 import { useProxyStatus } from "@/hooks/useProxyStatus";
 import { useUsageCacheBridge } from "@/hooks/useUsageCacheBridge";
+import { useLocalModelsDeployEvents } from "@/lib/localModels/deployStore";
 import {
   useTrayAppPageSeen,
   useTrayNavigation,
@@ -373,6 +374,7 @@ function App() {
   const providerScrollContainerRef = useRef<HTMLDivElement>(null);
 
   useUsageCacheBridge();
+  useLocalModelsDeployEvents();
 
   useLayoutEffect(() => {
     if (currentView !== "providers") return;

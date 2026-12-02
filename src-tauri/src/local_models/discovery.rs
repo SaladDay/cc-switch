@@ -56,11 +56,17 @@ pub(crate) fn atomic_write_json<T: Serialize + ?Sized>(
     crate::config::atomic_write(path, json.as_bytes())
 }
 
+static SERVICES_FILE_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+
+fn services_file_lock() -> &'static std::sync::Mutex<()> {
+    SERVICES_FILE_LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
 fn services_file_path() -> PathBuf {
     get_app_config_dir().join("local").join("services.json")
 }
 
-pub fn load_persisted_services() -> Vec<PersistedServiceRecord> {
+fn load_persisted_services_unlocked() -> Vec<PersistedServiceRecord> {
     let path = services_file_path();
     match std::fs::read_to_string(path) {
         Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
@@ -68,28 +74,44 @@ pub fn load_persisted_services() -> Vec<PersistedServiceRecord> {
     }
 }
 
-pub fn save_persisted_services(records: &[PersistedServiceRecord]) -> Result<(), AppError> {
-    atomic_write_json(&services_file_path(), records)
+pub fn load_persisted_services() -> Vec<PersistedServiceRecord> {
+    let _guard = services_file_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    load_persisted_services_unlocked()
+}
+
+pub(crate) fn update_persisted_services<F, T>(mutator: F) -> Result<T, AppError>
+where
+    F: FnOnce(&mut Vec<PersistedServiceRecord>) -> Result<T, AppError>,
+{
+    let _guard = services_file_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut records = load_persisted_services_unlocked();
+    let res = mutator(&mut records)?;
+    atomic_write_json(&services_file_path(), &records)?;
+    Ok(res)
 }
 
 pub fn upsert_persisted_service(record: PersistedServiceRecord) -> Result<(), AppError> {
-    let mut records = load_persisted_services();
-    if let Some(slot) = records.iter_mut().find(|r| r.source_id == record.source_id) {
-        *slot = record;
-    } else {
-        records.push(record);
-    }
-    save_persisted_services(&records)
+    update_persisted_services(|records| {
+        if let Some(slot) = records.iter_mut().find(|r| r.source_id == record.source_id) {
+            *slot = record;
+        } else {
+            records.push(record);
+        }
+        Ok(())
+    })
 }
 
 pub fn remove_persisted_service(
     source_id: &str,
 ) -> Result<Option<PersistedServiceRecord>, AppError> {
-    let mut records = load_persisted_services();
-    let idx = records.iter().position(|r| r.source_id == source_id);
-    let removed = idx.map(|i| records.remove(i));
-    save_persisted_services(&records)?;
-    Ok(removed)
+    update_persisted_services(|records| {
+        let idx = records.iter().position(|r| r.source_id == source_id);
+        Ok(idx.map(|i| records.remove(i)))
+    })
 }
 
 pub fn parse_ollama_num_ctx_from_show(json: &serde_json::Value) -> u32 {
@@ -239,11 +261,12 @@ pub async fn probe_ollama(
                 raw_ctx = *ps_ctx;
             }
         }
+        let base_tagless = model.name.strip_suffix(":latest").unwrap_or(&model.name);
         if raw_ctx < MIN_CODING_CONTEXT_TOKENS
-            && (model.name.ends_with("-64k")
-                || model.name.ends_with("-128k")
-                || model.name.ends_with("-256k")
-                || model.name.ends_with("-1m"))
+            && (base_tagless.ends_with("-64k")
+                || base_tagless.ends_with("-128k")
+                || base_tagless.ends_with("-256k")
+                || base_tagless.ends_with("-1m"))
         {
             raw_ctx = MIN_CODING_CONTEXT_TOKENS;
         }
@@ -264,7 +287,12 @@ pub async fn probe_openai_compat(
     endpoint_url: &str,
 ) -> Option<Vec<OpenAiModelEntry>> {
     let base = endpoint_url.trim_end_matches('/');
-    let resp = client.get(format!("{base}/v1/models")).send().await.ok()?;
+    let models_url = if base.ends_with("/v1") {
+        format!("{base}/models")
+    } else {
+        format!("{base}/v1/models")
+    };
+    let resp = client.get(&models_url).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -291,10 +319,21 @@ pub async fn discover_services(
         .cloned()
         .map(|r| (r.source_id.clone(), r))
         .collect();
-    let persisted_by_url: HashMap<String, PersistedServiceRecord> = persisted
+    let persisted_by_url_and_name: HashMap<(String, String), PersistedServiceRecord> = persisted
         .iter()
         .cloned()
-        .map(|r| (r.endpoint_url.trim_end_matches('/').to_string(), r))
+        .map(|r| {
+            (
+                (
+                    r.endpoint_url
+                        .trim_end_matches('/')
+                        .trim_end_matches("/v1")
+                        .to_string(),
+                    r.served_name.to_ascii_lowercase(),
+                ),
+                r,
+            )
+        })
         .collect();
 
     let in_use_claude = crate::mode::current::provider_for(
@@ -367,13 +406,22 @@ pub async fn discover_services(
     let mut seen_source_ids: HashSet<String> = HashSet::new();
 
     for model in ollama_models {
-        let source_id = SourceId::from_parts(LocalEngine::Ollama, "local", &model.name)
+        let tagless = model.name.strip_suffix(":latest").unwrap_or(&model.name);
+        let candidate_primary = SourceId::from_parts(LocalEngine::Ollama, "local", &model.name)
             .as_str()
             .to_string();
+        let candidate_tagless = SourceId::from_parts(LocalEngine::Ollama, "local", tagless)
+            .as_str()
+            .to_string();
+        let persisted_rec = persisted_by_source
+            .get(&candidate_primary)
+            .or_else(|| persisted_by_source.get(&candidate_tagless));
+        let source_id = persisted_rec
+            .map(|r| r.source_id.clone())
+            .unwrap_or(candidate_primary);
         if !seen_source_ids.insert(source_id.clone()) {
             continue;
         }
-        let persisted_rec = persisted_by_source.get(&source_id);
         let weight_gb = ((model.size as f64) / (1024.0 * 1024.0 * 1024.0) * 10.0).round() / 10.0;
         let model_id = persisted_rec
             .and_then(|r| r.model_id.clone())
@@ -426,7 +474,15 @@ pub async fn discover_services(
             "http://127.0.0.1:8080",
             llamacpp_models,
         ),
-        (LocalEngine::Mlx, "http://127.0.0.1:8000", mlx_vllm_models),
+        (
+            if cfg!(target_os = "macos") {
+                LocalEngine::Mlx
+            } else {
+                LocalEngine::Vllm
+            },
+            "http://127.0.0.1:8000",
+            mlx_vllm_models,
+        ),
         (LocalEngine::Sglang, "http://127.0.0.1:30000", sglang_models),
         (
             LocalEngine::LlamaCpp,
@@ -439,9 +495,14 @@ pub async fn discover_services(
         let Some(entries) = entries_opt else {
             continue;
         };
-        let matched_rec = persisted_by_url.get(url);
-        let engine = matched_rec.map(|r| r.engine).unwrap_or(default_engine);
+        let norm_url = url
+            .trim_end_matches('/')
+            .trim_end_matches("/v1")
+            .to_string();
         for entry in entries {
+            let matched_rec =
+                persisted_by_url_and_name.get(&(norm_url.clone(), entry.id.to_ascii_lowercase()));
+            let engine = matched_rec.map(|r| r.engine).unwrap_or(default_engine);
             let source_id = matched_rec.map(|r| r.source_id.clone()).unwrap_or_else(|| {
                 SourceId::from_parts(engine, "local", &entry.id)
                     .as_str()

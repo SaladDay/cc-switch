@@ -576,6 +576,16 @@ pub fn remove_provider(id: &str) -> Result<(), AppError> {
                 providers.remove(id);
             }
         }
+        let model_prefix = format!("{id}/");
+        if config
+            .get("model")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m.starts_with(&model_prefix))
+        {
+            if let Some(obj) = config.as_object_mut() {
+                obj.remove("model");
+            }
+        }
     })
     .map(|_| ())
 }

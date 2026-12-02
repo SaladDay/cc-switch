@@ -100,7 +100,9 @@ export function DevicePicker({
               <button
                 type="button"
                 aria-label={t("localModels.ssh.remove")}
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   onRemoveSshDevice(device.deviceId);
                 }}

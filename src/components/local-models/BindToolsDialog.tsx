@@ -41,14 +41,14 @@ export function BindToolsDialog({
   const [selected, setSelected] = useState<BindableAppId[]>([]);
 
   useEffect(() => {
-    if (service) {
+    if (open && service) {
       setSelected(
         service.boundTools
           .map((b) => b.appType)
           .filter((id) => id !== "gemini"),
       );
     }
-  }, [service]);
+  }, [service?.sourceId, open]);
 
   if (!service) return null;
 
@@ -75,7 +75,7 @@ export function BindToolsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent zIndex="nested" className="max-w-md">
         <DialogHeader>
           <DialogTitle>
             {t("localModels.bind.title", { name: service.displayName })}

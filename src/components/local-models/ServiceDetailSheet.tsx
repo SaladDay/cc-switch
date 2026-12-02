@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -8,7 +8,7 @@ import {
   Loader2,
   Play,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import type {
   BindableAppId,
   GpuDescriptor,
@@ -131,8 +131,10 @@ export function ServiceDetailSheet({
     null,
   );
   const [testError, setTestError] = useState<string | null>(null);
+  const testReqIdRef = useRef(0);
 
   useEffect(() => {
+    testReqIdRef.current += 1;
     setTesting(false);
     setTestResult(null);
     setTestError(null);
@@ -156,18 +158,23 @@ export function ServiceDetailSheet({
 
   const handleRunTest = async () => {
     if (!onTestService) return;
+    const reqId = ++testReqIdRef.current;
     setTesting(true);
     setTestError(null);
     try {
       const res = await onTestService(service.sourceId);
+      if (testReqIdRef.current !== reqId) return;
       setTestResult(res);
       if (!res.ok && res.error) {
         setTestError(res.error);
       }
     } catch (err) {
+      if (testReqIdRef.current !== reqId) return;
       setTestError(err instanceof Error ? err.message : String(err));
     } finally {
-      setTesting(false);
+      if (testReqIdRef.current === reqId) {
+        setTesting(false);
+      }
     }
   };
 
@@ -188,7 +195,7 @@ export function ServiceDetailSheet({
           <SheetTitle>{service.displayName}</SheetTitle>
         </SheetHeader>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
           <div className="space-y-2 rounded-panel border border-border bg-surface p-3.5 text-body">
             <div className="flex items-center justify-between">
               <span className="text-fg-2">
@@ -298,7 +305,7 @@ export function ServiceDetailSheet({
             </div>
           )}
 
-          {service.managed && (
+          {service.managed && service.engine !== "ollama" && (
             <div className="flex items-center justify-between rounded-panel border border-border px-3.5 py-2.5">
               <span className="text-body text-fg-1">
                 {t("localModels.keepAlive")}
@@ -455,7 +462,10 @@ export function ServiceDetailSheet({
             <Button
               variant="solid"
               size="compact"
-              disabled={isBusy}
+              disabled={
+                isBusy ||
+                (!statusMeta.isActive && service.boundTools.length === 0)
+              }
               onClick={() => {
                 onOpenChange(false);
                 onBindTools(service);

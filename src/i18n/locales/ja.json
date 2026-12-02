@@ -5437,6 +5437,7 @@
       "searchPlaceholder": "Search models...",
       "filterAll": "All",
       "filterFitOnly": "Fits my device",
+      "emptySearch": "一致するモデルがありません",
       "memoryNeededVsAvailable": "必要約 {{needed}} GB / 利用可能 {{available}} GB"
     },
     "bind": {

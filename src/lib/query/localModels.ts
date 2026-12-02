@@ -27,9 +27,10 @@ export function useSelectLocalDeviceMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (deviceId: string) => localModelsApi.selectDevice(deviceId),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
-    },
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: localModelsKeys.overview }),
+      ]),
   });
 }
 
@@ -43,9 +44,10 @@ export function useAddSshDeviceMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (req: SshScanRequest) => localModelsApi.addSshDevice(req),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
-    },
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: localModelsKeys.overview }),
+      ]),
   });
 }
 
@@ -53,9 +55,14 @@ export function useRemoveSshDeviceMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (deviceId: string) => localModelsApi.removeSshDevice(deviceId),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
-    },
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: localModelsKeys.overview }),
+        qc.invalidateQueries({ queryKey: ["providers"] }),
+        qc.invalidateQueries({ queryKey: ["proxyStatus"] }),
+        qc.invalidateQueries({ queryKey: ["proxyTakeoverStatus"] }),
+        qc.invalidateQueries({ queryKey: ["opencodeDefaultModel"] }),
+      ]),
   });
 }
 
@@ -63,9 +70,10 @@ export function useStartDeployMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (req: DeployRequest) => localModelsApi.startDeploy(req),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
-    },
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: localModelsKeys.overview }),
+      ]),
   });
 }
 
@@ -73,12 +81,14 @@ export function useBindLocalToolsMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (req: BindToolsRequest) => localModelsApi.bindTools(req),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
-      void qc.invalidateQueries({ queryKey: ["providers"] });
-      void qc.invalidateQueries({ queryKey: ["proxyStatus"] });
-      void qc.invalidateQueries({ queryKey: ["proxyTakeoverStatus"] });
-    },
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: localModelsKeys.overview }),
+        qc.invalidateQueries({ queryKey: ["providers"] }),
+        qc.invalidateQueries({ queryKey: ["proxyStatus"] }),
+        qc.invalidateQueries({ queryKey: ["proxyTakeoverStatus"] }),
+        qc.invalidateQueries({ queryKey: ["opencodeDefaultModel"] }),
+      ]),
   });
 }
 
@@ -86,9 +96,10 @@ export function useStartLocalServiceMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (sourceId: string) => localModelsApi.startService(sourceId),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
-    },
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: localModelsKeys.overview }),
+      ]),
   });
 }
 
@@ -96,12 +107,14 @@ export function useStopLocalServiceMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (sourceId: string) => localModelsApi.stopService(sourceId),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
-      void qc.invalidateQueries({ queryKey: ["providers"] });
-      void qc.invalidateQueries({ queryKey: ["proxyStatus"] });
-      void qc.invalidateQueries({ queryKey: ["proxyTakeoverStatus"] });
-    },
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: localModelsKeys.overview }),
+        qc.invalidateQueries({ queryKey: ["providers"] }),
+        qc.invalidateQueries({ queryKey: ["proxyStatus"] }),
+        qc.invalidateQueries({ queryKey: ["proxyTakeoverStatus"] }),
+        qc.invalidateQueries({ queryKey: ["opencodeDefaultModel"] }),
+      ]),
   });
 }
 
@@ -110,12 +123,14 @@ export function useRemoveLocalServiceMutation() {
   return useMutation({
     mutationFn: (req: RemoveServiceRequest) =>
       localModelsApi.removeService(req),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
-      void qc.invalidateQueries({ queryKey: ["providers"] });
-      void qc.invalidateQueries({ queryKey: ["proxyStatus"] });
-      void qc.invalidateQueries({ queryKey: ["proxyTakeoverStatus"] });
-    },
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: localModelsKeys.overview }),
+        qc.invalidateQueries({ queryKey: ["providers"] }),
+        qc.invalidateQueries({ queryKey: ["proxyStatus"] }),
+        qc.invalidateQueries({ queryKey: ["proxyTakeoverStatus"] }),
+        qc.invalidateQueries({ queryKey: ["opencodeDefaultModel"] }),
+      ]),
   });
 }
 
@@ -129,9 +144,10 @@ export function useSetKeepAliveMutation() {
       sourceId: string;
       keepAlive: boolean;
     }) => localModelsApi.setKeepAlive(sourceId, keepAlive),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
-    },
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: localModelsKeys.overview }),
+      ]),
   });
 }
 

@@ -5437,6 +5437,7 @@
       "searchPlaceholder": "搜尋模型...",
       "filterAll": "全部",
       "filterFitOnly": "僅顯示本機適用",
+      "emptySearch": "沒有符合的模型",
       "memoryNeededVsAvailable": "需約 {{needed}} GB / 可用 {{available}} GB"
     },
     "bind": {

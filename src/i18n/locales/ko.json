@@ -5437,6 +5437,7 @@
       "searchPlaceholder": "Search models...",
       "filterAll": "All",
       "filterFitOnly": "Fits my device",
+      "emptySearch": "일치하는 모델이 없습니다",
       "memoryNeededVsAvailable": "필요 약 {{needed}} GB / 사용 가능 {{available}} GB"
     },
     "bind": {

@@ -61,7 +61,7 @@ pub async fn local_models_remove_ssh_device(
 ) -> Result<(), String> {
     state
         .local_models
-        .remove_ssh_device(&device_id)
+        .remove_ssh_device(&state, &device_id)
         .await
         .map_err(|e| e.to_string())
 }

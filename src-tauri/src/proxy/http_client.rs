@@ -206,6 +206,17 @@ pub fn is_loopback_url(url: &str) -> bool {
     }
 }
 
+/// Returns true if `url` points at CC Switch's own local proxy server port.
+pub fn is_self_proxy_url(url: &str) -> bool {
+    if !is_loopback_url(url) {
+        return false;
+    }
+    url::Url::parse(url.trim())
+        .ok()
+        .and_then(|parsed| parsed.port_or_known_default())
+        .is_some_and(|port| port == get_proxy_port())
+}
+
 fn host_is_loopback(host: &str) -> bool {
     let host = host.trim_end_matches('.');
     if host.eq_ignore_ascii_case("localhost") || host.to_ascii_lowercase().ends_with(".localhost") {

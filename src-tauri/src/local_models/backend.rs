@@ -42,6 +42,7 @@ pub trait LocalModelHostBackend: Send + Sync {
     ) -> impl std::future::Future<Output = Result<DeviceNodeDto, AppError>> + Send;
     fn remove_ssh_device(
         &self,
+        state: &AppState,
         device_id: &str,
     ) -> impl std::future::Future<Output = Result<(), AppError>> + Send;
     fn start_deploy(
@@ -331,7 +332,24 @@ impl LocalModelHostBackend for InProcessLocalBackend {
         Ok(device)
     }
 
-    async fn remove_ssh_device(&self, device_id: &str) -> Result<(), AppError> {
+    async fn remove_ssh_device(&self, state: &AppState, device_id: &str) -> Result<(), AppError> {
+        let services: Vec<_> = super::discovery::load_persisted_services()
+            .into_iter()
+            .filter(|rec| rec.device_id == device_id)
+            .collect();
+        for rec in services {
+            if let Err(err) = self
+                .runtime
+                .remove_service(state, &rec.source_id, false)
+                .await
+            {
+                log::warn!(
+                    "[local_models:{}] failed cleaning up SSH service on device removal: {err}",
+                    rec.source_id
+                );
+            }
+        }
+
         let mut nodes_state = load_nodes_state();
         nodes_state.ssh_nodes.retain(|n| n.device_id != device_id);
         if nodes_state.active_device_id == device_id {
@@ -390,6 +408,18 @@ impl LocalModelHostBackend for InProcessLocalBackend {
                     req.source_id
                 ))
             })?;
+
+        if !req.target_apps.is_empty()
+            && !matches!(
+                target_service.status,
+                ServiceStatus::Running | ServiceStatus::External
+            )
+        {
+            return Err(AppError::InvalidInput(format!(
+                "Service '{}' must be running before binding coding tools",
+                target_service.display_name
+            )));
+        }
 
         let mut upgraded_context = false;
         if target_service.engine == LocalEngine::Ollama

@@ -197,7 +197,7 @@
       "modelId": "glm-4-32b-coder",
       "displayName": "GLM-4-32B-Coder",
       "family": "glm4",
-      "hfRepoId": "THUDM/GLM-4-32B-0414",
+      "hfRepoId": "zai-org/GLM-4-32B-0414",
       "license": "MIT",
       "releaseDate": "2025-04-14",
       "architecture": {
@@ -225,7 +225,7 @@
         "codingScore": 74.1,
         "benchmarkName": "LiveCodeBench-Eq",
         "benchmarkVersion": "2025-04",
-        "sourceUrl": "https://huggingface.co/THUDM/GLM-4-32B-0414"
+        "sourceUrl": "https://huggingface.co/zai-org/GLM-4-32B-0414"
       },
       "capabilities": {
         "toolCall": true,
@@ -1132,9 +1132,9 @@
       "weightBytesPerParam": 1.05,
       "artifact": {
         "source": "huggingface",
-        "repo": "deepseek-ai/DeepSeek-R1-Distill-Llama-70B",
+        "repo": "RedHatAI/DeepSeek-R1-Distill-Llama-70B-FP8-dynamic",
         "revision": "main",
-        "weightGb": 74,
+        "weightGb": 67.7,
         "format": "safetensors_fp8"
       },
       "contextPolicy": {
@@ -1214,8 +1214,8 @@
         "source": "huggingface",
         "repo": "mistralai/Devstral-Small-2505",
         "revision": "main",
-        "weightGb": 47.2,
-        "format": "safetensors_awq"
+        "weightGb": 87.8,
+        "format": "safetensors_bf16"
       },
       "contextPolicy": {
         "mode": "auto_fit",
@@ -1289,13 +1289,13 @@
       "modelId": "gemma-3-12b",
       "engine": "vllm",
       "minEngineVersion": "0.8.2",
-      "quant": "BF16",
-      "weightBytesPerParam": 2.0,
+      "quant": "4-bit",
+      "weightBytesPerParam": 0.55,
       "artifact": {
         "source": "huggingface",
-        "repo": "google/gemma-3-12b-it",
+        "repo": "RedHatAI/gemma-3-12b-it-quantized.w4a16",
         "revision": "main",
-        "weightGb": 24.4,
+        "weightGb": 9.7,
         "format": "safetensors_awq"
       },
       "contextPolicy": {
@@ -1351,7 +1351,7 @@
         ]
       },
       "launchTemplate": {
-        "toolCallParser": "glm4",
+        "toolCallParser": "glm",
         "reasoningParser": null,
         "extraArgs": [],
         "supportedTpDegrees": [
@@ -1370,14 +1370,14 @@
       "modelId": "glm-4-32b-coder",
       "engine": "sglang",
       "minEngineVersion": "0.5.9",
-      "quant": "4-bit",
-      "weightBytesPerParam": 0.55,
+      "quant": "FP8",
+      "weightBytesPerParam": 1.05,
       "artifact": {
         "source": "huggingface",
-        "repo": "THUDM/GLM-4-32B-0414",
+        "repo": "zai-org/GLM-4-32B-0414",
         "revision": "main",
-        "weightGb": 19.2,
-        "format": "safetensors_awq"
+        "weightGb": 34.0,
+        "format": "safetensors_bf16"
       },
       "contextPolicy": {
         "mode": "auto_fit",
@@ -1390,9 +1390,12 @@
         ]
       },
       "launchTemplate": {
-        "toolCallParser": "glm4",
+        "toolCallParser": "glm",
         "reasoningParser": null,
-        "extraArgs": [],
+        "extraArgs": [
+          "--quantization",
+          "fp8"
+        ],
         "supportedTpDegrees": [
           1,
           2,
@@ -1493,9 +1496,9 @@
       "weightBytesPerParam": 1.05,
       "artifact": {
         "source": "huggingface",
-        "repo": "meta-llama/Llama-4-Scout-17B-16E-Instruct-FP8",
+        "repo": "RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic",
         "revision": "main",
-        "weightGb": 109,
+        "weightGb": 106.8,
         "format": "safetensors_fp8"
       },
       "contextPolicy": {
@@ -1536,9 +1539,9 @@
       "weightBytesPerParam": 1.05,
       "artifact": {
         "source": "huggingface",
-        "repo": "Qwen/Qwen2.5-Coder-32B-Instruct-FP8",
+        "repo": "RedHatAI/Qwen2.5-Coder-32B-Instruct-FP8-dynamic",
         "revision": "main",
-        "weightGb": 32.8,
+        "weightGb": 32.0,
         "format": "safetensors_fp8"
       },
       "contextPolicy": {
@@ -2144,55 +2147,6 @@
       "tier": "curated",
       "status": "active"
     },
-    "qwen3-coder-30b-a3b/sglang-fp8-eagle3": {
-      "schemaVersion": "ccs-registry.recipe/v1",
-      "recipeId": "sglang-fp8-eagle3",
-      "modelId": "qwen3-coder-30b-a3b",
-      "status": "active",
-      "engine": "sglang",
-      "minEngineVersion": "0.5.9",
-      "quant": "FP8",
-      "weightBytesPerParam": 1.05,
-      "artifact": {
-        "source": "huggingface",
-        "repo": "Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8",
-        "revision": "main",
-        "weightGb": 32.1,
-        "format": "safetensors_fp8"
-      },
-      "speculative": {
-        "algorithm": "EAGLE3",
-        "draftRepo": "Qwen/Qwen3-Coder-30B-A3B-EAGLE3",
-        "draftWeightGb": 1.3,
-        "numSteps": 5,
-        "topk": 8,
-        "maxAcceptFactor": 2.8
-      },
-      "contextPolicy": {
-        "mode": "auto_fit",
-        "minTokens": 65536,
-        "defaultAutoCapTokens": 1048576,
-        "allowExtendedContext": true,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
-      },
-      "launchTemplate": {
-        "toolCallParser": "qwen3_coder",
-        "reasoningParser": null,
-        "extraArgs": [],
-        "supportedTpDegrees": [
-          2,
-          4
-        ]
-      },
-      "verifiedProtocols": [
-        "anthropic_messages",
-        "openai_chat"
-      ],
-      "tier": "community"
-    },
     "qwen3-coder-30b-a3b/sglang-fp8": {
       "schemaVersion": "ccs-registry.recipe/v1",
       "recipeId": "sglang-fp8",
@@ -2248,9 +2202,9 @@
       "weightBytesPerParam": 0.55,
       "artifact": {
         "source": "huggingface",
-        "repo": "Qwen/Qwen3-Coder-30B-A3B-Instruct-AWQ",
+        "repo": "cpatonn/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit",
         "revision": "main",
-        "weightGb": 17.6,
+        "weightGb": 16.9,
         "format": "safetensors_awq"
       },
       "contextPolicy": {
@@ -3087,97 +3041,6 @@
           "maskedHandle": "@r****l",
           "decodeTokSP50": 115.6,
           "mbuPct": 32.3,
-          "submittedAtDate": "2026-12-01"
-        }
-      ]
-    },
-    {
-      "benchmarkKey": "qwen3-coder-30b-a3b|nvidia-a100-sxm4-80g|4|sglang-fp8-eagle3|4|fp16|linux|nvlink|1",
-      "modelId": "qwen3-coder-30b-a3b",
-      "skuId": "nvidia-a100-sxm4-80g",
-      "gpuCount": 4,
-      "recipeId": "sglang-fp8-eagle3",
-      "tpDegree": 4,
-      "kvDtype": "fp16",
-      "osFamily": "linux",
-      "interconnect": "nvlink",
-      "concurrency": 1,
-      "quorumStatus": "candidate_1_3",
-      "independentAccounts": 1,
-      "medianDecodeTokS": 168,
-      "p10DecodeTokS": 168,
-      "p90DecodeTokS": 168,
-      "medianTtftP50Ms": 168,
-      "throughputTokSPerGpu": 158,
-      "mbuPct": 8.8,
-      "configuredContextTokens": 262144,
-      "contextScaling": {
-        "points": [
-          {
-            "contextTokens": 8192,
-            "decodeTokPerSec": 174,
-            "ttftP50Ms": 168,
-            "vramUsedGb": 34.9,
-            "p10": 162,
-            "p90": 184,
-            "mbuPct": 9.1,
-            "cpuOffloadDetected": false,
-            "cliffReason": null
-          },
-          {
-            "contextTokens": 32768,
-            "decodeTokPerSec": 166,
-            "ttftP50Ms": 310,
-            "vramUsedGb": 37.3,
-            "p10": 154,
-            "p90": 176,
-            "mbuPct": 13.6,
-            "cpuOffloadDetected": false,
-            "cliffReason": null
-          },
-          {
-            "contextTokens": 65536,
-            "decodeTokPerSec": 156,
-            "ttftP50Ms": 520,
-            "vramUsedGb": 40.5,
-            "p10": 144,
-            "p90": 166,
-            "mbuPct": 19,
-            "cpuOffloadDetected": false,
-            "cliffReason": null
-          },
-          {
-            "contextTokens": 131072,
-            "decodeTokPerSec": 138,
-            "ttftP50Ms": 960,
-            "vramUsedGb": 47,
-            "p10": 128,
-            "p90": 147,
-            "mbuPct": 27.7,
-            "cpuOffloadDetected": false,
-            "cliffReason": null
-          },
-          {
-            "contextTokens": 262144,
-            "decodeTokPerSec": 108,
-            "ttftP50Ms": 2040,
-            "vramUsedGb": 59.9,
-            "p10": 99,
-            "p90": 116,
-            "mbuPct": 38.7,
-            "cpuOffloadDetected": false,
-            "cliffReason": null
-          }
-        ],
-        "cliffAtTokens": null,
-        "oomAtTokens": null
-      },
-      "prSamples": [
-        {
-          "submissionId": "2026-12-01-linw77-7d44de56",
-          "maskedHandle": "@l****w",
-          "decodeTokSP50": 168,
-          "mbuPct": 8.8,
           "submittedAtDate": "2026-12-01"
         }
       ]

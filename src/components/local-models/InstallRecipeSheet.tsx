@@ -166,14 +166,14 @@ export function InstallRecipeSheet({
   const [keepAlive, setKeepAlive] = useState(true);
 
   useEffect(() => {
-    if (model) {
+    if (open && model) {
       setSelectedRecipeId(
         model.recommendedRecipeId || model.installOptions[0]?.recipeId || "",
       );
       setSelectedTools(["claude"]);
       setKeepAlive(true);
     }
-  }, [model]);
+  }, [model?.modelId, open]);
 
   if (!model) return null;
 
@@ -219,7 +219,7 @@ export function InstallRecipeSheet({
           <SheetTitle>{model.displayName}</SheetTitle>
         </SheetHeader>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-4">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4">
           {device && !device.reachable && (
             <div className="flex items-start gap-2 rounded-panel bg-danger-soft px-3.5 py-2.5 text-caption text-danger-text">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -378,12 +378,14 @@ export function InstallRecipeSheet({
             )}
           </div>
 
-          <div className="flex items-center justify-between rounded-panel border border-border px-3.5 py-2.5">
-            <span className="text-body text-fg-1">
-              {t("localModels.keepAlive")}
-            </span>
-            <Switch checked={keepAlive} onCheckedChange={setKeepAlive} />
-          </div>
+          {selectedOption?.engine !== "ollama" && (
+            <div className="flex items-center justify-between rounded-panel border border-border px-3.5 py-2.5">
+              <span className="text-body text-fg-1">
+                {t("localModels.keepAlive")}
+              </span>
+              <Switch checked={keepAlive} onCheckedChange={setKeepAlive} />
+            </div>
+          )}
 
           {disableReason && (
             <div className="rounded-control bg-warning-soft px-3 py-2 text-caption text-warning-text">

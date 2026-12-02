@@ -387,15 +387,44 @@ fn available_disk_bytes(path: &Path) -> Option<u64> {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn move_file_replace_sync(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING};
+
+    let src_w: Vec<u16> = src
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let dst_w: Vec<u16> = dst
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
 async fn rename_with_retry(src: &Path, dst: &Path) -> Result<(), AppError> {
     let delays_ms = [150_u64, 300, 500, 800, 1000];
     let mut last_err = None;
     for attempt in 0..=delays_ms.len() {
         #[cfg(target_os = "windows")]
-        if dst.exists() {
-            let _ = tokio::fs::remove_file(dst).await;
-        }
-        match tokio::fs::rename(src, dst).await {
+        let res = {
+            let src_p = src.to_path_buf();
+            let dst_p = dst.to_path_buf();
+            tokio::task::spawn_blocking(move || move_file_replace_sync(&src_p, &dst_p))
+                .await
+                .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
+        };
+        #[cfg(not(target_os = "windows"))]
+        let res = tokio::fs::rename(src, dst).await;
+        match res {
             Ok(()) => return Ok(()),
             Err(err) => {
                 last_err = Some(err);
@@ -532,6 +561,20 @@ where
     if expected_size > 0 && offset > expected_size {
         let _ = tokio::fs::remove_file(&part_path).await;
         offset = 0;
+    } else if expected_size > 0 && offset == expected_size {
+        if let Some(expected) = expected_sha256 {
+            let actual = sha256_file_hex_cancellable(&part_path, expected_size, cancel, |h, t| {
+                on_progress(GgufTransferProgress::Verify(h, t));
+            })
+            .await?;
+            if actual.eq_ignore_ascii_case(expected) {
+                return Ok(());
+            }
+            let _ = tokio::fs::remove_file(&part_path).await;
+            offset = 0;
+        } else {
+            return Ok(());
+        }
     }
 
     let mut req = client.get(url);
@@ -550,14 +593,17 @@ where
 
     let mut emit_dl = |done, total| on_progress(GgufTransferProgress::Download(done, total));
     if resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
-        if expected_size > 0 && offset == expected_size {
-        } else {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(AppError::Message(format!(
+            "GGUF server rejected byte range (HTTP 416) for '{url}'; reset partial file"
+        )));
+    } else if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+        if offset > 0 && !super::engine_installer::content_range_matches_offset(&resp, offset) {
             let _ = tokio::fs::remove_file(&part_path).await;
             return Err(AppError::Message(format!(
-                "GGUF server rejected byte range (HTTP 416) for '{url}'; reset partial file"
+                "GGUF server returned mismatched Content-Range for offset {offset} on '{url}'; reset partial file"
             )));
         }
-    } else if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
         let mut file = tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -601,6 +647,24 @@ where
         )));
     }
 
+    if expected_size > 0 {
+        let actual_len = tokio::fs::metadata(&part_path)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+        if actual_len < expected_size {
+            return Err(AppError::Message(format!(
+                "GGUF stream ended early for '{url}': got {actual_len} of {expected_size} bytes"
+            )));
+        }
+        if actual_len > expected_size {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(AppError::Message(format!(
+                "GGUF file size exceeded expected bytes for '{url}': got {actual_len}, expected {expected_size}"
+            )));
+        }
+    }
+
     if let Some(expected) = expected_sha256 {
         let actual = sha256_file_hex_cancellable(&part_path, expected_size, cancel, |h, t| {
             on_progress(GgufTransferProgress::Verify(h, t));
@@ -613,8 +677,6 @@ where
                 final_path.display()
             )));
         }
-        let sidecar = final_path.with_extension("gguf.sha256");
-        let _ = tokio::fs::write(&sidecar, expected).await;
     }
 
     Ok(())
@@ -753,7 +815,10 @@ where
                             } else {
                                 format!("Verifying {safe_name}")
                             };
-                            on_progress(None, &msg);
+                            let pct = (shard_total > 0).then(|| {
+                                80.0 + ((hashed as f64 / shard_total as f64).min(1.0)) * 4.0
+                            });
+                            on_progress(pct, &msg);
                         }
                     },
                 )
@@ -789,6 +854,10 @@ where
         let part_path = final_path.with_extension("gguf.part");
         if part_path.exists() {
             rename_with_retry(&part_path, &final_path).await?;
+        }
+        if let Some(expected) = file.sha256.as_deref() {
+            let sidecar = final_path.with_extension("gguf.sha256");
+            let _ = tokio::fs::write(&sidecar, expected).await;
         }
         completed_before = completed_before.saturating_add(file.size);
     }

@@ -272,12 +272,15 @@ pub async fn handle_messages(
 fn accumulate_json_string_bytes(value: &Value) -> usize {
     match value {
         Value::String(s) => s.len(),
+        Value::Number(_) | Value::Bool(_) => 4,
         Value::Array(items) => items.iter().map(accumulate_json_string_bytes).sum(),
         Value::Object(map) => {
             if map.get("type").and_then(Value::as_str) == Some("base64") {
                 return 5600;
             }
-            map.values().map(accumulate_json_string_bytes).sum()
+            map.iter()
+                .map(|(k, v)| k.len().saturating_add(accumulate_json_string_bytes(v)))
+                .sum()
         }
         _ => 0,
     }
@@ -318,41 +321,58 @@ pub async fn handle_messages_count_tokens(
                     adapter.extract_base_url(primary),
                     adapter.extract_auth(primary),
                 ) {
-                    if let Ok(auth_headers) = adapter.get_auth_headers(&auth) {
-                        let raw_ep = parts
-                            .uri
-                            .path_and_query()
-                            .map(|pq| pq.as_str())
-                            .unwrap_or(parts.uri.path());
-                        let endpoint = raw_ep.strip_prefix("/claude").unwrap_or(raw_ep);
-                        let target_url = adapter.build_url(&base_url, endpoint);
-                        let client = super::http_client::get_for_url(&target_url);
-                        let mut req = client
-                            .post(&target_url)
-                            .header(axum::http::header::CONTENT_TYPE, "application/json");
-                        if let Some(ver) = parts.headers.get("anthropic-version") {
-                            req = req.header("anthropic-version", ver);
-                        } else {
-                            req = req.header("anthropic-version", "2023-06-01");
-                        }
-                        if let Some(beta) = parts.headers.get("anthropic-beta") {
-                            req = req.header("anthropic-beta", beta);
-                        }
-                        for (name, val) in auth_headers {
-                            req = req.header(name, val);
-                        }
-                        if let Ok(upstream_resp) = req.json(&body).send().await {
-                            let status = upstream_resp.status();
-                            if !matches!(status.as_u16(), 404 | 405 | 501) {
-                                if let Ok(resp_bytes) = upstream_resp.bytes().await {
-                                    let axum_status = StatusCode::from_u16(status.as_u16())
-                                        .unwrap_or(StatusCode::OK);
-                                    return Ok((
-                                        axum_status,
-                                        [(axum::http::header::CONTENT_TYPE, "application/json")],
-                                        resp_bytes,
-                                    )
-                                        .into_response());
+                    if matches!(
+                        auth.strategy,
+                        super::providers::AuthStrategy::Anthropic
+                            | super::providers::AuthStrategy::ClaudeAuth
+                            | super::providers::AuthStrategy::Bearer
+                    ) {
+                        if let Ok(auth_headers) = adapter.get_auth_headers(&auth) {
+                            let (mapped_body, _, _) =
+                                super::model_mapper::apply_model_mapping(body.clone(), primary);
+                            let upstream_body =
+                                super::model_mapper::strip_one_m_suffix_for_upstream_from_body(
+                                    mapped_body,
+                                );
+                            let raw_ep = parts
+                                .uri
+                                .path_and_query()
+                                .map(|pq| pq.as_str())
+                                .unwrap_or(parts.uri.path());
+                            let endpoint = raw_ep.strip_prefix("/claude").unwrap_or(raw_ep);
+                            let target_url = adapter.build_url(&base_url, endpoint);
+                            let client = super::http_client::get_for_url(&target_url);
+                            let mut req = client
+                                .post(&target_url)
+                                .timeout(std::time::Duration::from_secs(10))
+                                .header(axum::http::header::CONTENT_TYPE, "application/json");
+                            if let Some(ver) = parts.headers.get("anthropic-version") {
+                                req = req.header("anthropic-version", ver);
+                            } else {
+                                req = req.header("anthropic-version", "2023-06-01");
+                            }
+                            if let Some(beta) = parts.headers.get("anthropic-beta") {
+                                req = req.header("anthropic-beta", beta);
+                            }
+                            for (name, val) in auth_headers {
+                                req = req.header(name, val);
+                            }
+                            if let Ok(upstream_resp) = req.json(&upstream_body).send().await {
+                                let status = upstream_resp.status();
+                                if status.is_success() {
+                                    if let Ok(resp_bytes) = upstream_resp.bytes().await {
+                                        let axum_status = StatusCode::from_u16(status.as_u16())
+                                            .unwrap_or(StatusCode::OK);
+                                        return Ok((
+                                            axum_status,
+                                            [(
+                                                axum::http::header::CONTENT_TYPE,
+                                                "application/json",
+                                            )],
+                                            resp_bytes,
+                                        )
+                                            .into_response());
+                                    }
                                 }
                             }
                         }
@@ -5698,6 +5718,25 @@ mod stack_tests {
         assert!(
             img_tokens <= 2000,
             "base64 image payload should be capped near 1600 tokens, got {img_tokens}"
+        );
+    }
+
+    #[test]
+    fn estimate_anthropic_input_tokens_counts_json_object_keys() {
+        let small = json!({ "messages": [{ "role": "user", "content": "hi" }] });
+        let with_tools = json!({
+            "messages": [{ "role": "user", "content": "hi" }],
+            "tools": [{
+                "name": "tool",
+                "input_schema": {
+                    "properties": {
+                        "very_descriptive_json_schema_parameter_key": { "type": "string" }
+                    }
+                }
+            }]
+        });
+        assert!(
+            estimate_anthropic_input_tokens(&with_tools) > estimate_anthropic_input_tokens(&small)
         );
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
@@ -47,9 +47,11 @@ export function SshDeviceDialog({
   const [scanned, setScanned] = useState<DeviceNode | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const probeReqIdRef = useRef(0);
 
   useEffect(() => {
     if (!open) {
+      probeReqIdRef.current += 1;
       setTarget("");
       setDisplayName("");
       setShowAdvanced(false);
@@ -63,7 +65,7 @@ export function SshDeviceDialog({
   }, [open]);
 
   const buildRequest = (): SshScanRequest => ({
-    target,
+    target: target.trim(),
     displayName: displayName.trim() || undefined,
     cacheDir: cacheDir.trim() || undefined,
     registryMirror: registryMirror.trim() || undefined,
@@ -71,13 +73,16 @@ export function SshDeviceDialog({
   });
 
   const handleProbe = async () => {
+    const reqId = ++probeReqIdRef.current;
     setScanError(null);
     setSaveError(null);
     setScanned(null);
     try {
       const dev = await onScan(buildRequest());
+      if (probeReqIdRef.current !== reqId) return;
       setScanned(dev);
     } catch (err) {
+      if (probeReqIdRef.current !== reqId) return;
       setScanError(err instanceof Error ? err.message : String(err));
     }
   };
@@ -98,7 +103,7 @@ export function SshDeviceDialog({
           <DialogTitle>{t("localModels.ssh.dialogTitle")}</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 px-6 py-2">
+        <div className="min-h-0 flex-auto space-y-4 overflow-y-auto px-6 py-2">
           <div className="space-y-1.5">
             <Label htmlFor="ssh-target-input">
               {t("localModels.ssh.targetLabel")}
@@ -108,6 +113,7 @@ export function SshDeviceDialog({
                 id="ssh-target-input"
                 value={target}
                 onChange={(e) => {
+                  probeReqIdRef.current += 1;
                   setTarget(e.target.value);
                   setScanned(null);
                   setScanError(null);
@@ -237,7 +243,7 @@ export function SshDeviceDialog({
           <Button
             variant="solid"
             size="compact"
-            disabled={!target.trim() || isSaving}
+            disabled={!target.trim() || isScanning || isSaving}
             onClick={() => void handleSave()}
             data-testid="ssh-save-btn"
           >

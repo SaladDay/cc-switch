@@ -91,6 +91,7 @@ pub enum ServiceStatus {
     Running,
     Stopped,
     External,
+    TunnelDisconnected,
     Error,
 }
 
@@ -198,6 +199,8 @@ pub struct DeviceNodeDto {
     pub reachable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_warning: Option<String>,
     pub memory_pool_gb: f64,
     pub total_memory_gb: f64,
     pub memory_bandwidth_gbps: f64,
@@ -364,6 +367,12 @@ pub struct SshScanRequest {
     pub target: String,
     #[serde(default)]
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub cache_dir: Option<String>,
+    #[serde(default)]
+    pub registry_mirror: Option<String>,
+    #[serde(default)]
+    pub hf_endpoint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

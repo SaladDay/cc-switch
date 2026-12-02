@@ -5324,7 +5324,8 @@
       "external": "Внешний",
       "stopped": "Остановлено",
       "error": "Ошибка",
-      "autoUpgradeOnBind": "Автонастройка при привязке"
+      "autoUpgradeOnBind": "Автонастройка при привязке",
+      "tunnelDisconnected": "Туннель отключён"
     },
     "engine": {
       "ollama": "Ollama",
@@ -5425,7 +5426,14 @@
       "namePlaceholder": "Lab GPU server",
       "probe": "Test connection",
       "save": "Save machine",
-      "added": "Added remote machine"
+      "added": "Added remote machine",
+      "advanced": "Доп. хранилище и зеркала (опционально)",
+      "cacheDirLabel": "Удалённый каталог кэша",
+      "cacheDirPlaceholder": "/data/hf-cache",
+      "registryMirrorLabel": "Зеркало реестра контейнеров",
+      "registryMirrorPlaceholder": "docker.1ms.run",
+      "hfEndpointLabel": "Зеркало HuggingFace",
+      "hfEndpointPlaceholder": "https://hf-mirror.com"
     },
     "remove": {
       "title": "Удалить {{name}}",

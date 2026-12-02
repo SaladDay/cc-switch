@@ -5326,7 +5326,8 @@
       "external": "外部服务",
       "stopped": "已停止",
       "error": "异常",
-      "autoUpgradeOnBind": "绑定时自动优化"
+      "autoUpgradeOnBind": "绑定时自动优化",
+      "tunnelDisconnected": "隧道已断开"
     },
     "engine": {
       "ollama": "Ollama",
@@ -5427,7 +5428,14 @@
       "namePlaceholder": "实验室显卡服务器",
       "probe": "测试连接",
       "save": "保存机器",
-      "added": "已添加远程机器"
+      "added": "已添加远程机器",
+      "advanced": "高级存储与镜像源（可选）",
+      "cacheDirLabel": "远端模型缓存目录",
+      "cacheDirPlaceholder": "/data/hf-cache",
+      "registryMirrorLabel": "容器镜像加速地址",
+      "registryMirrorPlaceholder": "docker.1ms.run",
+      "hfEndpointLabel": "HuggingFace 镜像地址",
+      "hfEndpointPlaceholder": "https://hf-mirror.com"
     },
     "remove": {
       "title": "移除 {{name}}",

@@ -11,7 +11,12 @@ export type LocalEngine =
   | "lm_studio"
   | "vllm"
   | "sglang";
-export type ServiceStatus = "running" | "stopped" | "external" | "error";
+export type ServiceStatus =
+  | "running"
+  | "stopped"
+  | "external"
+  | "tunnelDisconnected"
+  | "error";
 export type DeployStage =
   | "preparing"
   | "installingEngine"
@@ -52,6 +57,7 @@ export interface DeviceNode {
   sshTarget?: string | null;
   reachable: boolean;
   errorMessage?: string | null;
+  runtimeWarning?: string | null;
   memoryPoolGb: number;
   totalMemoryGb: number;
   memoryBandwidthGbps: number;
@@ -182,6 +188,9 @@ export interface BindToolsResult {
 export interface SshScanRequest {
   target: string;
   displayName?: string;
+  cacheDir?: string;
+  registryMirror?: string;
+  hfEndpoint?: string;
 }
 
 export interface SshScanResult {

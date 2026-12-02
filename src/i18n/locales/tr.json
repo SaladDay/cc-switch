@@ -5326,7 +5326,8 @@
       "external": "Harici",
       "stopped": "Durduruldu",
       "error": "Hata",
-      "autoUpgradeOnBind": "Bağlanırken otomatik ayarlanır"
+      "autoUpgradeOnBind": "Bağlanırken otomatik ayarlanır",
+      "tunnelDisconnected": "Tünel bağlantısı kesildi"
     },
     "engine": {
       "ollama": "Ollama",
@@ -5427,7 +5428,14 @@
       "namePlaceholder": "Lab GPU server",
       "probe": "Test connection",
       "save": "Save machine",
-      "added": "Added remote machine"
+      "added": "Added remote machine",
+      "advanced": "Gelişmiş depolama ve yansılar (isteğe bağlı)",
+      "cacheDirLabel": "Uzak önbellek dizini",
+      "cacheDirPlaceholder": "/data/hf-cache",
+      "registryMirrorLabel": "Konteyner kayıt defteri yansısı",
+      "registryMirrorPlaceholder": "docker.1ms.run",
+      "hfEndpointLabel": "HuggingFace yansı adresi",
+      "hfEndpointPlaceholder": "https://hf-mirror.com"
     },
     "remove": {
       "title": "{{name}} kaldır",

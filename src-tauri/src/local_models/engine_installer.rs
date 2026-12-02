@@ -577,6 +577,8 @@ where
         .map_err(|e| AppError::io(archive_path, e))?;
     let mut hasher = Sha256::new();
     let mut downloaded = 0_u64;
+    let mut last_emit: Option<std::time::Instant> = None;
+    let mut last_emitted_bytes: Option<u64> = None;
 
     loop {
         tokio::select! {
@@ -591,8 +593,18 @@ where
                         file.write_all(&bytes).await.map_err(|e| AppError::io(archive_path, e))?;
                         downloaded = downloaded.saturating_add(bytes.len() as u64);
                         if total > 0 {
-                            let pct = (3.0 + ((downloaded as f64) / (total as f64)) * 12.0).min(15.0);
-                            on_progress(Some(pct), "Downloading portable llama-server runtime");
+                            let now = std::time::Instant::now();
+                            if downloaded >= total
+                                || last_emit
+                                    .map(|t| now.duration_since(t) >= Duration::from_millis(200))
+                                    .unwrap_or(true)
+                            {
+                                let pct =
+                                    (3.0 + ((downloaded as f64) / (total as f64)) * 12.0).min(15.0);
+                                on_progress(Some(pct), "Downloading portable llama-server runtime");
+                                last_emit = Some(now);
+                                last_emitted_bytes = Some(downloaded);
+                            }
                         }
                     }
                     Ok(None) => break,
@@ -607,6 +619,10 @@ where
     file.flush()
         .await
         .map_err(|e| AppError::io(archive_path, e))?;
+    if total > 0 && last_emitted_bytes != Some(downloaded) {
+        let pct = (3.0 + ((downloaded as f64) / (total as f64)) * 12.0).min(15.0);
+        on_progress(Some(pct), "Downloading portable llama-server runtime");
+    }
 
     let actual_hex: String = hasher
         .finalize()

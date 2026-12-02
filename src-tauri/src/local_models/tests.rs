@@ -24,12 +24,13 @@ use crate::local_models::discovery::{
 };
 use crate::local_models::domain::{
     calc_vram_budget_from_gpus, compute_pareto_frontier_ids, compute_safe_auto_context,
-    estimate_vram, select_free_gpus, ContextTokens, EngineRuntimeClass, GpuSlot, KvArch, KvDtype,
-    LoopbackUrl, M1ObservedContext, ServedName, SourceId, VramBudgetParams, GIB_BYTES,
+    estimate_vram, select_free_gpus, select_free_gpus_for_tp_budget, ContextTokens,
+    EngineRuntimeClass, GpuSlot, KvArch, KvDtype, LoopbackUrl, M1ObservedContext, ServedName,
+    SourceId, VramBudgetParams, GIB_BYTES,
 };
 use crate::local_models::engine_installer::{
-    ensure_local_engine_ready, managed_llama_cpp_dir, managed_llama_server_path,
-    managed_mlx_python_path, managed_venv_dir, parse_macos_scutil_proxy,
+    ensure_local_engine_ready, ensure_portable_llama_server, managed_llama_cpp_dir,
+    managed_llama_server_path, managed_mlx_python_path, managed_venv_dir, parse_macos_scutil_proxy,
     parse_windows_proxy_server, select_llama_cpp_asset, truncate_tail_utf8, ArchiveKind,
     SystemProxyEnv, LLAMA_CPP_RELEASE_TAG,
 };
@@ -38,18 +39,19 @@ use crate::local_models::gguf_downloader::{
 };
 use crate::local_models::hardware::{
     parse_nvidia_smi_csv, parse_nvidia_smi_probe, parse_nvidia_smi_probe_excluding_pids,
-    probe_ssh_device,
+    parse_ssh_docker_info, probe_ssh_device_snapshot,
 };
 use crate::local_models::provider_upsert::{
-    apply_bindings_for_service, build_local_provider_payload, local_bind_capability,
-    LocalBindCapability,
+    apply_bindings_for_service, build_local_provider_payload, ensure_local_proxy_takeover,
+    local_bind_capability, LocalBindCapability,
 };
 use crate::local_models::runtime::LocalRuntimeManager;
 use crate::local_models::ssh_deploy::{
     build_docker_run_args, build_ssh_remote_command, build_ssh_tunnel_args,
     container_name_for_source, inspect_remote_managed_containers, open_ssh_tunnel,
-    parse_remote_containers_output, probe_remote_free_port, remove_remote_managed_container,
-    shell_quote, stop_remote_managed_container, RemoteDockerLaunchSpec,
+    parse_docker_port_output, parse_remote_containers_output, query_remote_container_port,
+    redact_sensitive_text, remove_remote_managed_container, resolve_docker_image, shell_quote,
+    stop_remote_managed_container, RemoteDockerLaunchSpec, DEFAULT_VLLM_IMAGE,
 };
 use crate::local_models::types::{
     BindableAppId, DeployRequest, DeviceKind, DeviceNodeDto, FitStatus, GpuDescriptorDto,
@@ -199,6 +201,7 @@ fn embedded_catalog_loads_and_scores_device() {
         ssh_target: None,
         reachable: true,
         error_message: None,
+        runtime_warning: None,
         memory_pool_gb: 14.3,
         total_memory_gb: 18.0,
         memory_bandwidth_gbps: 150.0,
@@ -948,6 +951,7 @@ fn discover_models_respects_nvidia_free_vram_excluding_external_gpus() {
         ssh_target: Some("gpu@host".to_string()),
         reachable: true,
         error_message: None,
+        runtime_warning: None,
         memory_pool_gb: 48.0,
         total_memory_gb: 48.0,
         memory_bandwidth_gbps: 2016.0,
@@ -1044,6 +1048,7 @@ fn desktop_catalog_offers_gguf_for_all_14_models_and_excludes_vllm_on_local() {
         ssh_target: None,
         reachable: true,
         error_message: None,
+        runtime_warning: None,
         memory_pool_gb: 24.0,
         total_memory_gb: 24.0,
         memory_bandwidth_gbps: 1008.0,
@@ -1250,15 +1255,24 @@ fn catalog_parses_launch_templates_and_ssh_deploy_builds_safe_loopback_commands(
     let container_name = container_name_for_source(&source_id);
     assert!(container_name.starts_with("ccs-"));
 
+    assert!(!DEFAULT_VLLM_IMAGE.ends_with(":latest"));
+
     let args = build_docker_run_args(&RemoteDockerLaunchSpec {
         source_id: source_id.clone(),
         engine: LocalEngine::Sglang,
         model_repo: recipe.artifact.repo.clone(),
         container_name: container_name.clone(),
-        remote_port: 39123,
+        remote_port: None,
         context_tokens: 65_536,
         gpu_indices: vec![1, 2],
-        hf_cache_host_dir: Some("/home/gpu/.cache/huggingface".to_string()),
+        gpu_uuids: vec!["GPU-uuid-1".to_string(), "GPU-uuid-2".to_string()],
+        hf_cache_host_dir: Some("/data/hf-cache".to_string()),
+        remote_uid_gid: Some((1001, 1001)),
+        hf_endpoint: Some("https://hf-mirror.com".to_string()),
+        http_proxy: Some("http://127.0.0.1:7890".to_string()),
+        hf_token: Some("hf_secret_token_12345".to_string()),
+        registry_mirror: Some("docker.1ms.run".to_string()),
+        gpu_memory_utilization: Some(0.84),
         launch_template: Some(lt.clone()),
     })
     .expect("docker args");
@@ -1269,26 +1283,45 @@ fn catalog_parses_launch_templates_and_ssh_deploy_builds_safe_loopback_commands(
     assert!(args
         .windows(2)
         .any(|w| w[0] == "--label" && w[1] == format!("ccs.source_id={source_id}")));
+    assert!(args.windows(2).any(|w| w == ["-p", "127.0.0.1::30000"]));
+    assert!(!args.iter().any(|a| a.contains("0.0.0.0:30000")));
     assert!(args
         .windows(2)
-        .any(|w| w == ["-p", "127.0.0.1:39123:30000"]));
-    assert!(!args.iter().any(|a| a.contains("0.0.0.0:39123")));
-    assert!(args.windows(2).any(|w| w == ["--gpus", "\"device=1,2\""]));
+        .any(|w| w == ["--gpus", "\"device=GPU-uuid-1,GPU-uuid-2\""]));
+    assert!(args.windows(2).any(|w| w == ["-u", "1001:1001"]));
+    assert!(args
+        .windows(2)
+        .any(|w| w == ["-v", "/data/hf-cache:/cache/hf"]));
+    assert!(args.contains(&"HF_HOME=/cache/hf".to_string()));
+    assert!(args.contains(&"HOME=/tmp".to_string()));
+    assert!(args.contains(&"HF_ENDPOINT=https://hf-mirror.com".to_string()));
+    assert!(args.contains(&"docker.1ms.run/lmsysorg/sglang:v0.5.9".to_string()));
     assert!(args.contains(&"--ipc=host".to_string()));
+    assert!(args.contains(&"--shm-size=16g".to_string()));
     assert!(args.windows(2).any(|w| w == ["--tp", "2"]));
+    assert!(args
+        .windows(2)
+        .any(|w| w == ["--mem-fraction-static", "0.84"]));
     assert!(args
         .windows(2)
         .any(|w| w == ["--tool-call-parser", "llama3"]));
 
-    let vllm_args = build_docker_run_args(&RemoteDockerLaunchSpec {
+    let single_vllm_args = build_docker_run_args(&RemoteDockerLaunchSpec {
         source_id: source_id.clone(),
         engine: LocalEngine::Vllm,
         model_repo: "mistralai/Devstral-Small-2505".to_string(),
         container_name,
-        remote_port: 39124,
+        remote_port: Some(39124),
         context_tokens: 65_536,
-        gpu_indices: vec![0, 1],
+        gpu_indices: vec![0],
+        gpu_uuids: Vec::new(),
         hf_cache_host_dir: None,
+        remote_uid_gid: None,
+        hf_endpoint: None,
+        http_proxy: None,
+        hf_token: None,
+        registry_mirror: None,
+        gpu_memory_utilization: Some(0.80),
         launch_template: Some(CatalogLaunchTemplate {
             docker_image: Some("custom/vllm:test".to_string()),
             tool_call_parser: Some("mistral".to_string()),
@@ -1299,18 +1332,77 @@ fn catalog_parses_launch_templates_and_ssh_deploy_builds_safe_loopback_commands(
     })
     .expect("vllm args");
 
-    assert!(vllm_args.contains(&"custom/vllm:test".to_string()));
-    assert!(vllm_args
+    assert!(single_vllm_args.contains(&"custom/vllm:test".to_string()));
+    assert!(single_vllm_args.contains(&"--ipc=private".to_string()));
+    assert!(single_vllm_args.contains(&"--shm-size=8g".to_string()));
+    assert!(single_vllm_args
         .windows(2)
         .any(|w| w == ["-p", "127.0.0.1:39124:8000"]));
-    assert!(vllm_args
+    assert!(single_vllm_args
         .windows(2)
-        .any(|w| w == ["--tensor-parallel-size", "2"]));
-    assert!(vllm_args.contains(&"--enable-auto-tool-choice".to_string()));
+        .any(|w| w == ["--gpu-memory-utilization", "0.80"]));
+    assert!(single_vllm_args.contains(&"--enable-auto-tool-choice".to_string()));
+
+    let mirrored =
+        resolve_docker_image(LocalEngine::Vllm, None, Some("https://mirror.example.com/"));
+    assert!(mirrored.starts_with("mirror.example.com/vllm/vllm-openai:"));
+    assert_eq!(
+        redact_sensitive_text(
+            "failed with HF_TOKEN=hf_secret_token_12345 in cmd",
+            &[Some("hf_secret_token_12345")]
+        ),
+        "failed with HF_TOKEN=[REDACTED] in cmd"
+    );
+    assert_eq!(
+        parse_docker_port_output("127.0.0.1:41234\n[::1]:41234\n"),
+        Some(41234)
+    );
+    assert_eq!(
+        parse_ssh_docker_info("__NO_DOCKER_ACCESS__"),
+        (false, None, false)
+    );
+    assert_eq!(
+        parse_ssh_docker_info("/data/docker|{\"nvidia\":{}}"),
+        (true, Some("/data/docker".to_string()), true)
+    );
+    assert_eq!(
+        parse_ssh_docker_info("/var/lib/docker|{\"runc\":{}}"),
+        (true, Some("/var/lib/docker".to_string()), false)
+    );
+
+    let tp_slots = vec![
+        GpuSlot {
+            index: 0,
+            total_vram_gb: 24.0,
+            free_vram_gb: 23.0,
+            in_use_by_external: false,
+        },
+        GpuSlot {
+            index: 1,
+            total_vram_gb: 24.0,
+            free_vram_gb: 23.0,
+            in_use_by_external: false,
+        },
+    ];
+    let picked_tp =
+        select_free_gpus_for_tp_budget(
+            &tp_slots,
+            &[2],
+            |tp| {
+                if tp.get() == 1 {
+                    20.0
+                } else {
+                    25.0
+                }
+            },
+        )
+        .expect("respects allowed tp=2");
+    assert_eq!(picked_tp, vec![0, 1]);
 
     let tunnel_args = build_ssh_tunnel_args("gpu@10.0.0.8", 49100, 39123).expect("tunnel args");
     assert!(tunnel_args.contains(&"-N".to_string()));
     assert!(tunnel_args.contains(&"ExitOnForwardFailure=yes".to_string()));
+    assert!(tunnel_args.contains(&"ServerAliveInterval=15".to_string()));
     assert!(tunnel_args.contains(&"127.0.0.1:49100:127.0.0.1:39123".to_string()));
     assert!(build_ssh_tunnel_args("gpu@10.0.0.8;rm -rf /", 49100, 39123).is_err());
 
@@ -1318,7 +1410,10 @@ fn catalog_parses_launch_templates_and_ssh_deploy_builds_safe_loopback_commands(
     assert_eq!(quoted, "'a'\"'\"'b;rm'");
     let cmd =
         build_ssh_remote_command(&["docker".to_string(), "rm".to_string(), "ccs-x".to_string()]);
-    assert_eq!(cmd, "'docker' 'rm' 'ccs-x'");
+    assert_eq!(
+        cmd,
+        "sh -c ''\"'\"'docker'\"'\"' '\"'\"'rm'\"'\"' '\"'\"'ccs-x'\"'\"''"
+    );
 
     let parsed = parse_remote_containers_output(
         "ccs-sglang-1\trunning\tccs-local:sglang-ssh-1-ds\t127.0.0.1:39123->30000/tcp\nccs-vllm-2\texited\t\t\n",
@@ -1493,13 +1588,206 @@ async fn real_e2e_local_ollama_auto_install_pull_upgrade_and_infer() {
 
 #[ignore]
 #[tokio::test]
+#[serial_test::serial]
+async fn real_e2e_portable_llama_server_download_gguf_and_proxy_infer() {
+    use crate::local_models::types::OsFamily as LOs;
+    let _home = TempUserHome::new();
+    let state = make_test_state();
+    let mut cfg = state
+        .db
+        .get_global_proxy_config()
+        .await
+        .expect("read proxy config");
+    cfg.listen_port = 0;
+    state
+        .db
+        .update_global_proxy_config(cfg)
+        .await
+        .expect("set ephemeral proxy port");
+
+    let cancel = CancellationToken::never();
+    let os = if cfg!(target_os = "macos") {
+        LOs::Macos
+    } else if cfg!(target_os = "windows") {
+        LOs::Windows
+    } else {
+        LOs::Linux
+    };
+    let exe =
+        ensure_portable_llama_server(os, std::env::consts::ARCH, true, None, &cancel, |p, m| {
+            println!("[portable-llama] {p:?}: {m}");
+        })
+        .await
+        .expect("download and verify portable llama-server b12919");
+    assert!(exe.is_file());
+
+    let model_path = download_gguf_recipe(
+        "qwen25-coder-05b-e2e",
+        "llamacpp-q4km",
+        "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF",
+        Some("*q4_k_m*.gguf"),
+        None,
+        &cancel,
+        |p, m| {
+            println!("[gguf-e2e] {p:?}: {m}");
+        },
+    )
+    .await
+    .expect("download real Qwen2.5-Coder-0.5B GGUF");
+    assert!(model_path.is_file());
+
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("llama port");
+    let llama_port = listener.local_addr().expect("addr").port();
+    drop(listener);
+    let endpoint_url = format!("http://127.0.0.1:{llama_port}");
+
+    let model_dir = model_path.parent().expect("model dir");
+    let file_name = model_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("file name");
+    let mut child = tokio::process::Command::new(&exe)
+        .current_dir(model_dir)
+        .args([
+            "-m",
+            file_name,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &llama_port.to_string(),
+            "-c",
+            "65536",
+            "-np",
+            "1",
+            "-ngl",
+            "99",
+            "-fa",
+            "on",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--jinja",
+            "--alias",
+            "qwen25-05b-local",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn portable llama-server");
+
+    let client = build_no_proxy_client(std::time::Duration::from_secs(60));
+    let mut ready = false;
+    for _ in 0..90 {
+        if let Ok(Some(st)) = child.try_wait() {
+            panic!("portable llama-server exited early with {st}");
+        }
+        if let Ok(resp) = client.get(format!("{endpoint_url}/v1/models")).send().await {
+            if resp.status().is_success() {
+                ready = true;
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    assert!(ready, "portable llama-server did not become healthy");
+
+    let svc = sample_service(
+        LocalEngine::LlamaCpp,
+        &endpoint_url,
+        "qwen25-05b-local",
+        65_536,
+    );
+    let (bound_tools, mut warnings) =
+        apply_bindings_for_service(&state, &svc, &[BindableAppId::Claude, BindableAppId::Codex])
+            .expect("bind claude and codex");
+    ensure_local_proxy_takeover(&state, &bound_tools, &mut warnings).await;
+    assert!(warnings.is_empty(), "takeover warnings: {warnings:?}");
+
+    let status = state
+        .proxy_service
+        .get_status()
+        .await
+        .expect("proxy status");
+    assert!(status.running);
+    let proxy_base = format!("http://{}:{}", status.address, status.port);
+
+    let count_resp = client
+        .post(format!("{proxy_base}/v1/messages/count_tokens"))
+        .json(&json!({
+            "model": "qwen25-05b-local",
+            "messages": [{"role": "user", "content": "Hello Rust"}]
+        }))
+        .send()
+        .await
+        .expect("count_tokens request");
+    assert_eq!(count_resp.status(), StatusCode::OK);
+    let count_json: Value = count_resp.json().await.expect("count_tokens json");
+    assert!(count_json["input_tokens"].as_u64().unwrap_or(0) >= 1);
+
+    let claude_resp = client
+        .post(format!("{proxy_base}/v1/messages"))
+        .header("x-api-key", "PROXY_MANAGED")
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": "qwen25-05b-local",
+            "max_tokens": 16,
+            "system": "x-anthropic-billing-header: cch=deadbeef;\n\nAnswer concisely.",
+            "messages": [{"role": "user", "content": "Say only OK"}]
+        }))
+        .send()
+        .await
+        .expect("claude proxy messages");
+    assert!(
+        claude_resp.status().is_success(),
+        "Claude via proxy failed: {}",
+        claude_resp.status()
+    );
+    let claude_json: Value = claude_resp.json().await.expect("claude json");
+    assert!(!claude_json["content"][0]["text"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .is_empty());
+
+    let codex_resp = client
+        .post(format!("{proxy_base}/v1/responses"))
+        .header("authorization", "Bearer PROXY_MANAGED")
+        .json(&json!({
+            "model": "qwen25-05b-local",
+            "stream": false,
+            "input": [{"role": "user", "content": [{"type": "input_text", "text": "Reply with OK"}]}]
+        }))
+        .send()
+        .await
+        .expect("codex proxy responses");
+    assert!(
+        codex_resp.status().is_success(),
+        "Codex /v1/responses via proxy failed: {}",
+        codex_resp.status()
+    );
+
+    let _ = crate::mode::controller::exit_all(&state).await;
+    let _ = state.proxy_service.stop().await;
+    let _ = child.kill().await;
+}
+
+#[ignore]
+#[tokio::test]
 async fn real_e2e_ssh_zju_a100_2_probe_gpu_guard_and_loopback_tunnel() {
     let target = "zju_a100_2";
-    let dev = probe_ssh_device("ssh-e2e", target, Some(target))
-        .expect("probe_ssh_device(zju_a100_2) succeeds");
+    let snapshot = probe_ssh_device_snapshot("ssh-e2e", target, Some(target))
+        .expect("probe_ssh_device_snapshot(zju_a100_2) succeeds");
+    let dev = snapshot.device;
     assert!(dev.reachable);
+    assert!(snapshot.docker_accessible);
+    assert!(snapshot.has_nvidia_runtime);
+    assert!(snapshot.uid_gid.is_some());
     assert_eq!(dev.vendor, HardwareVendor::Nvidia);
     assert_eq!(dev.gpus.len(), 8);
+    assert!(dev.gpus.iter().all(|g| g.gpu_uuid.is_some()));
     assert!(dev
         .engines
         .iter()
@@ -1526,8 +1814,9 @@ async fn real_e2e_ssh_zju_a100_2_probe_gpu_guard_and_loopback_tunnel() {
         .map(|g| g.index)
         .collect();
     println!(
-        "[ssh-e2e] gpus={} external_busy={busy_count} free_ge_20gb={free_indices:?}",
-        slots.len()
+        "[ssh-e2e] gpus={} external_busy={busy_count} free_ge_20gb={free_indices:?} uid_gid={:?}",
+        slots.len(),
+        snapshot.uid_gid
     );
     match select_free_gpus(&slots, 20.0) {
         Ok(picked) => {
@@ -1546,9 +1835,6 @@ async fn real_e2e_ssh_zju_a100_2_probe_gpu_guard_and_loopback_tunnel() {
         }
     }
 
-    let remote_port = probe_remote_free_port(target)
-        .await
-        .expect("probe remote free port");
     let local_listener =
         std::net::TcpListener::bind(("127.0.0.1", 0)).expect("ephemeral local port");
     let local_port = local_listener.local_addr().expect("local addr").port();
@@ -1596,7 +1882,7 @@ HTTPServer(('0.0.0.0', 8000), H).serve_forever()"#;
         "--label".to_string(),
         "ccs.source_id=ccs-local:sglang-ssh-e2e-probe".to_string(),
         "-p".to_string(),
-        format!("127.0.0.1:{remote_port}:8000"),
+        "127.0.0.1::8000".to_string(),
         "python:3.12".to_string(),
         "python3".to_string(),
         "-c".to_string(),
@@ -1633,6 +1919,9 @@ HTTPServer(('0.0.0.0', 8000), H).serve_forever()"#;
     );
 
     let test_result: Result<(), String> = async {
+        let remote_port = query_remote_container_port(target, managed_name, 8000)
+            .await
+            .map_err(|e| e.to_string())?;
         let managed_list = inspect_remote_managed_containers(target)
             .await
             .map_err(|e| e.to_string())?;

@@ -540,8 +540,9 @@ pub async fn discover_services(
         let status_rank = |s: ServiceStatus| match s {
             ServiceStatus::Running => 0,
             ServiceStatus::External => 1,
-            ServiceStatus::Stopped => 2,
-            ServiceStatus::Error => 3,
+            ServiceStatus::TunnelDisconnected => 2,
+            ServiceStatus::Stopped => 3,
+            ServiceStatus::Error => 4,
         };
         status_rank(a.status)
             .cmp(&status_rank(b.status))

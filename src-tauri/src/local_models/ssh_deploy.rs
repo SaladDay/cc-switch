@@ -1,21 +1,21 @@
-use std::net::TcpListener;
 use std::process::Stdio;
 use std::time::Duration;
 
 use process_wrap::tokio::{KillOnDrop, TokioChildWrapper, TokioCommandWrap};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
 use crate::error::AppError;
 
 use super::catalog::CatalogLaunchTemplate;
 use super::domain::SourceId;
+use super::engine_installer::truncate_tail_utf8;
 use super::hardware::validate_ssh_target;
 use super::types::LocalEngine;
 use super::CancellationToken;
 
 pub const MANAGED_LABEL: &str = "ccs.managed=true";
 pub const DEFAULT_SGLANG_IMAGE: &str = "lmsysorg/sglang:v0.5.9";
-pub const DEFAULT_VLLM_IMAGE: &str = "vllm/vllm-openai:latest";
+pub const DEFAULT_VLLM_IMAGE: &str = "vllm/vllm-openai:v0.8.5.post1";
 pub const SGLANG_CONTAINER_PORT: u16 = 30000;
 pub const VLLM_CONTAINER_PORT: u16 = 8000;
 
@@ -25,10 +25,17 @@ pub struct RemoteDockerLaunchSpec {
     pub engine: LocalEngine,
     pub model_repo: String,
     pub container_name: String,
-    pub remote_port: u16,
+    pub remote_port: Option<u16>,
     pub context_tokens: u32,
     pub gpu_indices: Vec<u32>,
+    pub gpu_uuids: Vec<String>,
     pub hf_cache_host_dir: Option<String>,
+    pub remote_uid_gid: Option<(u32, u32)>,
+    pub hf_endpoint: Option<String>,
+    pub http_proxy: Option<String>,
+    pub hf_token: Option<String>,
+    pub registry_mirror: Option<String>,
+    pub gpu_memory_utilization: Option<f64>,
     pub launch_template: Option<CatalogLaunchTemplate>,
 }
 
@@ -97,10 +104,61 @@ pub fn shell_quote(arg: &str) -> String {
 }
 
 pub fn build_ssh_remote_command(args: &[String]) -> String {
-    args.iter()
+    let inner = args
+        .iter()
         .map(|a| shell_quote(a))
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    format!("sh -c {}", shell_quote(&inner))
+}
+
+pub fn redact_sensitive_text(text: &str, secrets: &[Option<&str>]) -> String {
+    let mut out = text.to_string();
+    for secret in secrets.iter().flatten() {
+        let clean = secret.trim();
+        if clean.len() >= 4 {
+            out = out.replace(clean, "[REDACTED]");
+        }
+    }
+    out
+}
+
+pub fn resolve_docker_image(
+    engine: LocalEngine,
+    launch_template: Option<&CatalogLaunchTemplate>,
+    registry_mirror: Option<&str>,
+) -> String {
+    let default_image = match engine {
+        LocalEngine::Sglang => DEFAULT_SGLANG_IMAGE,
+        LocalEngine::Vllm => DEFAULT_VLLM_IMAGE,
+        _ => DEFAULT_VLLM_IMAGE,
+    };
+    let image = launch_template
+        .and_then(|t| t.docker_image.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_image);
+
+    let Some(mirror_raw) = registry_mirror
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_control() || c.is_whitespace()))
+    else {
+        return image.to_string();
+    };
+    let mirror = mirror_raw
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    if mirror.is_empty() {
+        return image.to_string();
+    }
+    let first_seg = image.split('/').next().unwrap_or("");
+    let already_qualified = first_seg.contains('.') || first_seg.contains(':');
+    if already_qualified {
+        image.to_string()
+    } else {
+        format!("{mirror}/{image}")
+    }
 }
 
 pub fn container_port_for_engine(engine: LocalEngine) -> Result<u16, AppError> {
@@ -112,6 +170,11 @@ pub fn container_port_for_engine(engine: LocalEngine) -> Result<u16, AppError> {
             other.as_str()
         ))),
     }
+}
+
+fn clean_safe_value(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_control()))
 }
 
 pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String>, AppError> {
@@ -134,19 +197,36 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
             "At least one GPU index is required for remote Docker launch".to_string(),
         ));
     }
-    if spec.remote_port == 0 {
-        return Err(AppError::InvalidInput(
-            "Remote loopback port must be non-zero".to_string(),
-        ));
+    if let Some(port) = spec.remote_port {
+        if port == 0 {
+            return Err(AppError::InvalidInput(
+                "Remote loopback port must be non-zero".to_string(),
+            ));
+        }
     }
 
     let container_port = container_port_for_engine(spec.engine)?;
-    let gpu_csv = spec
-        .gpu_indices
+    let valid_uuids: Vec<&str> = spec
+        .gpu_uuids
         .iter()
-        .map(|i| i.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|u| !u.is_empty() && !u.chars().any(|c| c.is_control() || c.is_whitespace()))
+        .collect();
+    let gpu_selector = if valid_uuids.len() == spec.gpu_indices.len() && !valid_uuids.is_empty() {
+        valid_uuids.join(",")
+    } else {
+        spec.gpu_indices
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let tp = spec.gpu_indices.len();
+    let publish_binding = match spec.remote_port {
+        Some(port) => format!("127.0.0.1:{port}:{container_port}"),
+        None => format!("127.0.0.1::{container_port}"),
+    };
 
     let mut args = vec![
         "docker".to_string(),
@@ -158,38 +238,76 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
         MANAGED_LABEL.to_string(),
         "--label".to_string(),
         format!("ccs.source_id={}", source_id.as_str()),
-        "--ipc=host".to_string(),
         "--gpus".to_string(),
-        format!("\"device={gpu_csv}\""),
+        format!("\"device={gpu_selector}\""),
         "-p".to_string(),
-        format!("127.0.0.1:{}:{container_port}", spec.remote_port),
+        publish_binding,
     ];
 
-    if let Some(cache_dir) = spec
-        .hf_cache_host_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_control()))
-    {
-        args.push("-v".to_string());
-        args.push(format!("{cache_dir}:/root/.cache/huggingface"));
+    if tp > 1 {
+        args.push("--ipc=host".to_string());
+        args.push("--shm-size=16g".to_string());
+    } else {
+        args.push("--ipc=private".to_string());
+        args.push("--shm-size=8g".to_string());
     }
 
-    let default_image = match spec.engine {
-        LocalEngine::Sglang => DEFAULT_SGLANG_IMAGE,
-        LocalEngine::Vllm => DEFAULT_VLLM_IMAGE,
-        _ => unreachable!(),
-    };
-    let image = spec
-        .launch_template
-        .as_ref()
-        .and_then(|t| t.docker_image.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(default_image);
-    args.push(image.to_string());
+    let non_root_uid_gid = spec.remote_uid_gid.filter(|(uid, _)| *uid != 0);
+    if let Some((uid, gid)) = non_root_uid_gid {
+        args.push("-u".to_string());
+        args.push(format!("{uid}:{gid}"));
+    }
 
-    let tp = spec.gpu_indices.len();
+    if let Some(cache_dir) = clean_safe_value(spec.hf_cache_host_dir.as_deref()) {
+        if non_root_uid_gid.is_some() {
+            args.extend([
+                "-v".to_string(),
+                format!("{cache_dir}:/cache/hf"),
+                "-e".to_string(),
+                "HF_HOME=/cache/hf".to_string(),
+                "-e".to_string(),
+                "HUGGINGFACE_HUB_CACHE=/cache/hf/hub".to_string(),
+                "-e".to_string(),
+                "XDG_CACHE_HOME=/tmp/xdg".to_string(),
+                "-e".to_string(),
+                "TRITON_CACHE_DIR=/tmp/triton".to_string(),
+                "-e".to_string(),
+                "HOME=/tmp".to_string(),
+            ]);
+        } else {
+            args.extend([
+                "-v".to_string(),
+                format!("{cache_dir}:/root/.cache/huggingface"),
+            ]);
+        }
+    }
+
+    if let Some(hf_ep) = clean_safe_value(spec.hf_endpoint.as_deref()) {
+        args.push("-e".to_string());
+        args.push(format!("HF_ENDPOINT={hf_ep}"));
+    }
+    if let Some(proxy) = clean_safe_value(spec.http_proxy.as_deref()) {
+        args.extend([
+            "-e".to_string(),
+            format!("HTTP_PROXY={proxy}"),
+            "-e".to_string(),
+            format!("HTTPS_PROXY={proxy}"),
+            "-e".to_string(),
+            "NO_PROXY=127.0.0.1,localhost".to_string(),
+        ]);
+    }
+    if let Some(token) = clean_safe_value(spec.hf_token.as_deref()) {
+        args.push("-e".to_string());
+        args.push(format!("HF_TOKEN={token}"));
+    }
+
+    let image = resolve_docker_image(
+        spec.engine,
+        spec.launch_template.as_ref(),
+        spec.registry_mirror.as_deref(),
+    );
+    args.push(image);
+
     if let Some(lt) = &spec.launch_template {
         if !lt.supported_tp_degrees.is_empty() && !lt.supported_tp_degrees.contains(&(tp as u32)) {
             log::warn!(
@@ -199,6 +317,8 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
             );
         }
     }
+
+    let mem_fraction = spec.gpu_memory_utilization.map(|v| v.clamp(0.70, 0.88));
     match spec.engine {
         LocalEngine::Sglang => {
             args.extend([
@@ -214,26 +334,20 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
                 "--context-length".to_string(),
                 spec.context_tokens.to_string(),
             ]);
+            if let Some(frac) = mem_fraction {
+                args.push("--mem-fraction-static".to_string());
+                args.push(format!("{frac:.2}"));
+            }
             if tp > 1 {
                 args.push("--tp".to_string());
                 args.push(tp.to_string());
             }
             if let Some(lt) = &spec.launch_template {
-                if let Some(parser) = lt
-                    .tool_call_parser
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
+                if let Some(parser) = clean_safe_value(lt.tool_call_parser.as_deref()) {
                     args.push("--tool-call-parser".to_string());
                     args.push(parser.to_string());
                 }
-                if let Some(r_parser) = lt
-                    .reasoning_parser
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
+                if let Some(r_parser) = clean_safe_value(lt.reasoning_parser.as_deref()) {
                     args.push("--reasoning-parser".to_string());
                     args.push(r_parser.to_string());
                 }
@@ -256,17 +370,16 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
                 "--max-model-len".to_string(),
                 spec.context_tokens.to_string(),
             ]);
+            if let Some(util) = mem_fraction {
+                args.push("--gpu-memory-utilization".to_string());
+                args.push(format!("{util:.2}"));
+            }
             if tp > 1 {
                 args.push("--tensor-parallel-size".to_string());
                 args.push(tp.to_string());
             }
             if let Some(lt) = &spec.launch_template {
-                if let Some(parser) = lt
-                    .tool_call_parser
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
+                if let Some(parser) = clean_safe_value(lt.tool_call_parser.as_deref()) {
                     if !lt
                         .extra_args
                         .iter()
@@ -277,12 +390,7 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
                     args.push("--tool-call-parser".to_string());
                     args.push(parser.to_string());
                 }
-                if let Some(r_parser) = lt
-                    .reasoning_parser
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
+                if let Some(r_parser) = clean_safe_value(lt.reasoning_parser.as_deref()) {
                     args.push("--reasoning-parser".to_string());
                     args.push(r_parser.to_string());
                 }
@@ -320,9 +428,11 @@ pub fn build_ssh_tunnel_args(
         "-o".to_string(),
         "ExitOnForwardFailure=yes".to_string(),
         "-o".to_string(),
-        "ServerAliveInterval=30".to_string(),
+        "ServerAliveInterval=15".to_string(),
         "-o".to_string(),
-        "ServerAliveCountMax=3".to_string(),
+        "ServerAliveCountMax=2".to_string(),
+        "-o".to_string(),
+        "TCPKeepAlive=yes".to_string(),
         "-L".to_string(),
         format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}"),
         clean_target,
@@ -346,6 +456,10 @@ async fn run_ssh_command(
         "BatchMode=yes",
         "-o",
         &format!("ConnectTimeout={connect_timeout_secs}"),
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
         "-o",
         "StrictHostKeyChecking=accept-new",
         &clean_target,
@@ -408,31 +522,25 @@ async fn run_ssh_command(
     Ok((status.success(), stdout, stderr))
 }
 
-pub async fn probe_remote_free_port(ssh_target: &str) -> Result<u16, AppError> {
-    let script = "python3 -c 'import socket; s=socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1]); s.close()'";
-    let (ok, stdout, stderr) =
-        run_ssh_command(ssh_target, script, 6, &CancellationToken::never()).await?;
-    if !ok {
-        return Err(AppError::Message(format!(
-            "Failed to probe remote free port on {ssh_target}: {}",
-            stderr.trim()
-        )));
+pub async fn probe_remote_hf_cache_dir(
+    ssh_target: &str,
+    preferred_dir: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    if let Some(custom) = clean_safe_value(preferred_dir) {
+        let cmd =
+            build_ssh_remote_command(&["mkdir".to_string(), "-p".to_string(), custom.to_string()]);
+        let (ok, _, stderr) =
+            run_ssh_command(ssh_target, &cmd, 5, &CancellationToken::never()).await?;
+        if !ok {
+            return Err(AppError::Message(format!(
+                "Failed to prepare configured remote cache directory '{custom}': {}",
+                stderr.trim()
+            )));
+        }
+        return Ok(Some(custom.to_string()));
     }
-    stdout
-        .trim()
-        .parse::<u16>()
-        .ok()
-        .filter(|&p| p > 0)
-        .ok_or_else(|| {
-            AppError::Message(format!(
-                "Invalid remote free port output from {ssh_target}: '{}'",
-                stdout.trim()
-            ))
-        })
-}
 
-pub async fn probe_remote_hf_cache_dir(ssh_target: &str) -> Result<Option<String>, AppError> {
-    let script = "if [ -d \"$HOME/.cache/huggingface\" ]; then printf '%s' \"$HOME/.cache/huggingface\"; else mkdir -p \"$HOME/.cache/huggingface\" 2>/dev/null && printf '%s' \"$HOME/.cache/huggingface\" || true; fi";
+    let script = "sh -c 'if [ -d \"$HOME/.cache/huggingface\" ]; then printf \"%s\" \"$HOME/.cache/huggingface\"; else mkdir -p \"$HOME/.cache/huggingface\" 2>/dev/null && printf \"%s\" \"$HOME/.cache/huggingface\" || true; fi'";
     let (ok, stdout, _) =
         run_ssh_command(ssh_target, script, 5, &CancellationToken::never()).await?;
     if !ok {
@@ -444,6 +552,232 @@ pub async fn probe_remote_hf_cache_dir(ssh_target: &str) -> Result<Option<String
     } else {
         Ok(Some(dir.to_string()))
     }
+}
+
+async fn probe_df_avail_gb(ssh_target: &str, path: &str) -> Option<f64> {
+    let cmd = build_ssh_remote_command(&["df".to_string(), "-Pk".to_string(), path.to_string()]);
+    let (ok, stdout, _) = run_ssh_command(ssh_target, &cmd, 5, &CancellationToken::never())
+        .await
+        .ok()?;
+    if !ok {
+        return None;
+    }
+    let line = stdout.lines().nth(1)?.trim();
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    let avail_kb = cols.get(3)?.parse::<f64>().ok()?;
+    Some((avail_kb / (1024.0 * 1024.0) * 10.0).round() / 10.0)
+}
+
+pub async fn check_remote_disk_space(
+    ssh_target: &str,
+    docker_root_dir: Option<&str>,
+    cache_dir: Option<&str>,
+    need_image_pull: bool,
+    weight_gb: f64,
+) -> Result<(), AppError> {
+    if need_image_pull {
+        let docker_path = docker_root_dir.unwrap_or("/var/lib/docker");
+        if let Some(avail_gb) = probe_df_avail_gb(ssh_target, docker_path).await {
+            if avail_gb < 35.0 {
+                return Err(AppError::Message(format!(
+                    "Insufficient disk space under Docker storage '{docker_path}' on {ssh_target}: {avail_gb:.1} GB free, >= 35.0 GB required to pull runtime image"
+                )));
+            }
+        }
+    }
+    if let Some(cache_path) = cache_dir {
+        let needed_gb = (weight_gb * 1.25).ceil().max(4.0);
+        if let Some(avail_gb) = probe_df_avail_gb(ssh_target, cache_path).await {
+            if avail_gb < needed_gb {
+                return Err(AppError::Message(format!(
+                    "Insufficient disk space in cache directory '{cache_path}' on {ssh_target}: {avail_gb:.1} GB free, >= {needed_gb:.1} GB required"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn remote_image_exists(ssh_target: &str, image: &str) -> Result<bool, AppError> {
+    let cmd = build_ssh_remote_command(&[
+        "docker".to_string(),
+        "image".to_string(),
+        "inspect".to_string(),
+        image.to_string(),
+    ]);
+    let (ok, _, _) = run_ssh_command(ssh_target, &cmd, 6, &CancellationToken::never()).await?;
+    Ok(ok)
+}
+
+pub async fn pull_remote_docker_image<F>(
+    ssh_target: &str,
+    image: &str,
+    cancel: &CancellationToken,
+    mut on_progress: F,
+) -> Result<(), AppError>
+where
+    F: FnMut(Option<f64>, &str),
+{
+    let clean_target = validate_ssh_target(ssh_target)?;
+    if cancel.is_cancelled() {
+        return Err(AppError::Message("Deploy cancelled by user".to_string()));
+    }
+    let remote_cmd =
+        build_ssh_remote_command(&["docker".to_string(), "pull".to_string(), image.to_string()]);
+    let mut cmd = tokio::process::Command::new("ssh");
+    cmd.args([
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        &clean_target,
+        &remote_cmd,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+    let mut wrap = TokioCommandWrap::from(cmd);
+    wrap.wrap(KillOnDrop);
+    #[cfg(unix)]
+    wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+    #[cfg(windows)]
+    {
+        let mut flags = process_wrap::tokio::CreationFlags(Default::default());
+        flags.0 .0 = 0x08000000;
+        wrap.wrap(flags).wrap(process_wrap::tokio::JobObject);
+    }
+
+    let mut child = wrap
+        .spawn()
+        .map_err(|e| AppError::Message(format!("Failed spawning remote docker pull: {e}")))?;
+
+    let stdout_task = child.inner_mut().stdout.take().map(|out| {
+        tokio::spawn(async move {
+            let mut reader = tokio::io::BufReader::new(out).lines();
+            let mut count = 0_u64;
+            while let Ok(Some(_line)) = reader.next_line().await {
+                count = count.saturating_add(1);
+            }
+            count
+        })
+    });
+    let stderr_task = child.inner_mut().stderr.take().map(|mut err| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = err.read_to_end(&mut buf).await;
+            String::from_utf8_lossy(&buf).to_string()
+        })
+    });
+
+    on_progress(Some(32.0), &format!("Pulling container image {image}"));
+    let mut step = 0_u64;
+    let status = loop {
+        if cancel.is_cancelled() {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(2), Box::into_pin(child.wait())).await;
+            return Err(AppError::Message("Deploy cancelled by user".to_string()));
+        }
+        if let Some(st) = child
+            .try_wait()
+            .map_err(|e| AppError::Message(format!("docker pull try_wait failed: {e}")))?
+        {
+            break st;
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                let _ = child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(2), Box::into_pin(child.wait())).await;
+                return Err(AppError::Message("Deploy cancelled by user".to_string()));
+            }
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                step = step.saturating_add(1);
+                if step % 3 == 0 {
+                    let pct = (32.0 + ((step / 3) as f64) * 0.5).min(43.0);
+                    on_progress(Some(pct), &format!("Pulling container image {image}"));
+                }
+            }
+        }
+    };
+
+    if let Some(t) = stdout_task {
+        let _ = t.await;
+    }
+    let stderr = match stderr_task {
+        Some(t) => t.await.unwrap_or_default(),
+        None => String::new(),
+    };
+    if !status.success() {
+        return Err(AppError::Message(format!(
+            "Failed to pull Docker image '{image}' on {clean_target}: {}",
+            truncate_tail_utf8(stderr.trim(), 500)
+        )));
+    }
+    Ok(())
+}
+
+pub async fn remote_cache_dir_bytes(ssh_target: &str, cache_dir: &str) -> Option<u64> {
+    let cmd =
+        build_ssh_remote_command(&["du".to_string(), "-sk".to_string(), cache_dir.to_string()]);
+    let (ok, stdout, _) = run_ssh_command(ssh_target, &cmd, 5, &CancellationToken::never())
+        .await
+        .ok()?;
+    if !ok {
+        return None;
+    }
+    let kb = stdout
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.parse::<u64>().ok())?;
+    Some(kb.saturating_mul(1024))
+}
+
+pub fn parse_docker_port_output(raw: &str) -> Option<u16> {
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some((_, port_str)) = trimmed.rsplit_once(':') {
+            if let Ok(port) = port_str.trim().parse::<u16>() {
+                if port > 0 {
+                    return Some(port);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub async fn query_remote_container_port(
+    ssh_target: &str,
+    container_name: &str,
+    container_port: u16,
+) -> Result<u16, AppError> {
+    let clean_name = validate_container_name(container_name)?;
+    let cmd = build_ssh_remote_command(&[
+        "docker".to_string(),
+        "port".to_string(),
+        clean_name.to_string(),
+        format!("{container_port}/tcp"),
+    ]);
+    let (ok, stdout, stderr) =
+        run_ssh_command(ssh_target, &cmd, 6, &CancellationToken::never()).await?;
+    if !ok {
+        return Err(AppError::Message(format!(
+            "Failed querying assigned port for container '{clean_name}': {}",
+            stderr.trim()
+        )));
+    }
+    parse_docker_port_output(&stdout).ok_or_else(|| {
+        AppError::Message(format!(
+            "Could not parse remote port mapping for '{clean_name}': '{}'",
+            stdout.trim()
+        ))
+    })
 }
 
 enum ManagedContainerState {
@@ -505,15 +839,23 @@ pub async fn launch_remote_docker_container(
     let remote_cmd = build_ssh_remote_command(&docker_args);
     let (ok, _, stderr) = run_ssh_command(ssh_target, &remote_cmd, 10, cancel).await?;
     if !ok {
+        let redacted = redact_sensitive_text(stderr.trim(), &[spec.hf_token.as_deref()]);
         return Err(AppError::Message(format!(
-            "Remote docker run failed on {ssh_target}: {}",
-            stderr.trim()
+            "Remote docker run failed on {ssh_target}: {redacted}"
         )));
     }
 
+    let container_port = container_port_for_engine(spec.engine)?;
+    let remote_port = match spec.remote_port {
+        Some(p) => p,
+        None => {
+            query_remote_container_port(ssh_target, &spec.container_name, container_port).await?
+        }
+    };
+
     Ok(RemoteLaunchResult {
         container_name: spec.container_name.clone(),
-        remote_port: spec.remote_port,
+        remote_port,
         gpu_indices: spec.gpu_indices.clone(),
     })
 }
@@ -566,7 +908,13 @@ pub async fn open_ssh_tunnel(
                 format!("SSH tunnel failed: {detail}")
             }));
         }
-        if TcpListener::bind(("127.0.0.1", local_port)).is_err() {
+        if tokio::time::timeout(
+            Duration::from_millis(200),
+            tokio::net::TcpStream::connect(("127.0.0.1", local_port)),
+        )
+        .await
+        .is_ok_and(|res| res.is_ok())
+        {
             return Ok(child);
         }
         tokio::select! {
@@ -723,12 +1071,7 @@ pub async fn read_remote_container_logs_tail(ssh_target: &str, container_name: &
     match run_ssh_command(ssh_target, &cmd, 5, &CancellationToken::never()).await {
         Ok((_, stdout, stderr)) => {
             let combined = format!("{stdout}\n{stderr}");
-            let trimmed = combined.trim();
-            if trimmed.len() > 800 {
-                trimmed[trimmed.len() - 800..].to_string()
-            } else {
-                trimmed.to_string()
-            }
+            truncate_tail_utf8(combined.trim(), 800)
         }
         Err(_) => String::new(),
     }

@@ -640,6 +640,7 @@ pub fn calc_vram_budget_from_gpus(gpus: &[GpuSlot]) -> f64 {
     (sum * 10.0).round() / 10.0
 }
 
+#[cfg(test)]
 pub fn select_free_gpus(gpus: &[GpuSlot], required_vram_gb: f64) -> Result<Vec<u32>, AppError> {
     if !required_vram_gb.is_finite() || required_vram_gb < 0.0 {
         return Err(AppError::InvalidInput(
@@ -696,6 +697,70 @@ pub fn select_free_gpus(gpus: &[GpuSlot], required_vram_gb: f64) -> Result<Vec<u
 
     Err(AppError::Message(format!(
         "No free GPUs available to satisfy {required_vram_gb:.1} GB VRAM (idle GPUs: {}, total free: {total_free:.1} GB)",
+        eligible.len()
+    )))
+}
+
+pub fn select_free_gpus_for_tp_budget<F>(
+    gpus: &[GpuSlot],
+    supported_tp: &[u32],
+    required_vram_for_tp: F,
+) -> Result<Vec<u32>, AppError>
+where
+    F: Fn(NonZeroU8) -> f64,
+{
+    let mut eligible: Vec<GpuSlot> = gpus
+        .iter()
+        .copied()
+        .filter(|g| !g.in_use_by_external && g.free_vram_gb.is_finite() && g.free_vram_gb >= 1.0)
+        .collect();
+    eligible.sort_by_key(|g| g.index);
+
+    let req_tp1 = required_vram_for_tp(NonZeroU8::MIN);
+    if eligible.is_empty() {
+        return Err(AppError::Message(format!(
+            "No free GPUs available to satisfy {req_tp1:.1} GB VRAM (all GPUs busy or < 1.0 GB free)"
+        )));
+    }
+
+    let mut candidates: Vec<usize> = [1_usize, 2, 4, 8]
+        .into_iter()
+        .filter(|&n| n <= eligible.len())
+        .collect();
+    if !supported_tp.is_empty() {
+        let preferred: Vec<usize> = candidates
+            .iter()
+            .copied()
+            .filter(|n| supported_tp.contains(&(*n as u32)))
+            .collect();
+        if !preferred.is_empty() {
+            candidates = preferred;
+        }
+    }
+
+    for count in candidates {
+        let Some(tp_nz) = u8::try_from(count).ok().and_then(NonZeroU8::new) else {
+            continue;
+        };
+        let req_gb = required_vram_for_tp(tp_nz);
+        let shard = req_gb / (count as f64);
+        let matching: Vec<GpuSlot> = eligible
+            .iter()
+            .copied()
+            .filter(|g| g.free_vram_gb + 1e-6 >= shard)
+            .collect();
+        if matching.len() >= count {
+            let picked: Vec<GpuSlot> = matching.into_iter().take(count).collect();
+            let sum: f64 = picked.iter().map(|g| g.free_vram_gb).sum();
+            if sum + 1e-6 >= req_gb {
+                return Ok(picked.into_iter().map(|g| g.index).collect());
+            }
+        }
+    }
+
+    let total_free: f64 = eligible.iter().map(|g| g.free_vram_gb).sum();
+    Err(AppError::Message(format!(
+        "No free GPUs available to satisfy {req_tp1:.1}+ GB VRAM across allowed TP degrees (idle GPUs: {}, total free: {total_free:.1} GB)",
         eligible.len()
     )))
 }

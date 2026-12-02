@@ -5326,7 +5326,8 @@
       "external": "外部服務",
       "stopped": "已停止",
       "error": "異常",
-      "autoUpgradeOnBind": "綁定時自動最佳化"
+      "autoUpgradeOnBind": "綁定時自動最佳化",
+      "tunnelDisconnected": "通道已中斷"
     },
     "engine": {
       "ollama": "Ollama",
@@ -5427,7 +5428,14 @@
       "namePlaceholder": "GPU 伺服器",
       "probe": "測試連線",
       "save": "儲存機器",
-      "added": "已新增遠端機器"
+      "added": "已新增遠端機器",
+      "advanced": "進階儲存與鏡像源（可選）",
+      "cacheDirLabel": "遠端模型快取目錄",
+      "cacheDirPlaceholder": "/data/hf-cache",
+      "registryMirrorLabel": "容器映像鏡像位址",
+      "registryMirrorPlaceholder": "docker.1ms.run",
+      "hfEndpointLabel": "HuggingFace 鏡像位址",
+      "hfEndpointPlaceholder": "https://hf-mirror.com"
     },
     "remove": {
       "title": "移除 {{name}}",

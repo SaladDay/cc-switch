@@ -59,6 +59,12 @@ function getServiceStatusMeta(status: ServiceStatus) {
         dotClass: "bg-fg-3 opacity-60",
         labelKey: "localModels.status.stopped" as const,
       };
+    case "tunnelDisconnected":
+      return {
+        isActive: false,
+        dotClass: "bg-warning",
+        labelKey: "localModels.status.tunnelDisconnected" as const,
+      };
     case "error":
       return {
         isActive: false,

@@ -5326,7 +5326,8 @@
       "external": "外部",
       "stopped": "停止中",
       "error": "エラー",
-      "autoUpgradeOnBind": "接続時に自動最適化"
+      "autoUpgradeOnBind": "接続時に自動最適化",
+      "tunnelDisconnected": "トンネル切断"
     },
     "engine": {
       "ollama": "Ollama",
@@ -5427,7 +5428,14 @@
       "namePlaceholder": "Lab GPU server",
       "probe": "接続テスト",
       "save": "保存",
-      "added": "リモートマシンを追加しました"
+      "added": "リモートマシンを追加しました",
+      "advanced": "高度なストレージとミラー（任意）",
+      "cacheDirLabel": "リモートキャッシュディレクトリ",
+      "cacheDirPlaceholder": "/data/hf-cache",
+      "registryMirrorLabel": "コンテナレジストリミラー",
+      "registryMirrorPlaceholder": "docker.1ms.run",
+      "hfEndpointLabel": "HuggingFace ミラーURL",
+      "hfEndpointPlaceholder": "https://hf-mirror.com"
     },
     "remove": {
       "title": "{{name}} を削除",

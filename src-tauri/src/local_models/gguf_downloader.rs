@@ -386,6 +386,65 @@ struct GgufTransferRequest<'a> {
     total_all_bytes: u64,
 }
 
+struct GgufStreamParams<'a> {
+    part_path: &'a Path,
+    initial_downloaded: u64,
+    completed_before: u64,
+    total_all_bytes: u64,
+}
+
+async fn stream_gguf_chunks<F>(
+    resp: &mut reqwest::Response,
+    file: &mut tokio::fs::File,
+    params: GgufStreamParams<'_>,
+    cancel: &CancellationToken,
+    on_progress: &mut F,
+) -> Result<(), AppError>
+where
+    F: FnMut(u64, u64),
+{
+    let mut downloaded = params.initial_downloaded;
+    let mut last_emit: Option<std::time::Instant> = None;
+    let mut last_emitted_done: Option<u64> = None;
+
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                return Err(AppError::Message("Deploy cancelled by user".to_string()));
+            }
+            chunk = resp.chunk() => {
+                match chunk {
+                    Ok(Some(bytes)) => {
+                        file.write_all(&bytes).await.map_err(|e| AppError::io(params.part_path, e))?;
+                        downloaded = downloaded.saturating_add(bytes.len() as u64);
+                        let done = params.completed_before.saturating_add(downloaded);
+                        let now = std::time::Instant::now();
+                        if (params.total_all_bytes > 0 && done >= params.total_all_bytes)
+                            || last_emit
+                                .map(|t| now.duration_since(t) >= Duration::from_millis(200))
+                                .unwrap_or(true)
+                        {
+                            on_progress(done, params.total_all_bytes);
+                            last_emit = Some(now);
+                            last_emitted_done = Some(done);
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(e) => return Err(AppError::Message(format!("GGUF stream failed: {e}"))),
+                }
+            }
+        }
+    }
+    file.flush()
+        .await
+        .map_err(|e| AppError::io(params.part_path, e))?;
+    let final_done = params.completed_before.saturating_add(downloaded);
+    if downloaded > 0 && last_emitted_done != Some(final_done) {
+        on_progress(final_done, params.total_all_bytes);
+    }
+    Ok(())
+}
+
 async fn download_single_gguf_from_base<F>(
     client: &reqwest::Client,
     req_spec: &GgufTransferRequest<'_>,
@@ -436,54 +495,36 @@ where
             .open(&part_path)
             .await
             .map_err(|e| AppError::io(&part_path, e))?;
-        let mut downloaded = offset;
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => {
-                    return Err(AppError::Message("Deploy cancelled by user".to_string()));
-                }
-                chunk = resp.chunk() => {
-                    match chunk {
-                        Ok(Some(bytes)) => {
-                            file.write_all(&bytes).await.map_err(|e| AppError::io(&part_path, e))?;
-                            downloaded = downloaded.saturating_add(bytes.len() as u64);
-                            on_progress(completed_before.saturating_add(downloaded), total_all_bytes);
-                        }
-                        Ok(None) => break,
-                        Err(e) => return Err(AppError::Message(format!("GGUF stream failed: {e}"))),
-                    }
-                }
-            }
-        }
-        file.flush()
-            .await
-            .map_err(|e| AppError::io(&part_path, e))?;
+        stream_gguf_chunks(
+            &mut resp,
+            &mut file,
+            GgufStreamParams {
+                part_path: &part_path,
+                initial_downloaded: offset,
+                completed_before,
+                total_all_bytes,
+            },
+            cancel,
+            on_progress,
+        )
+        .await?;
     } else if resp.status().is_success() {
         let mut file = tokio::fs::File::create(&part_path)
             .await
             .map_err(|e| AppError::io(&part_path, e))?;
-        let mut downloaded = 0_u64;
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => {
-                    return Err(AppError::Message("Deploy cancelled by user".to_string()));
-                }
-                chunk = resp.chunk() => {
-                    match chunk {
-                        Ok(Some(bytes)) => {
-                            file.write_all(&bytes).await.map_err(|e| AppError::io(&part_path, e))?;
-                            downloaded = downloaded.saturating_add(bytes.len() as u64);
-                            on_progress(completed_before.saturating_add(downloaded), total_all_bytes);
-                        }
-                        Ok(None) => break,
-                        Err(e) => return Err(AppError::Message(format!("GGUF stream failed: {e}"))),
-                    }
-                }
-            }
-        }
-        file.flush()
-            .await
-            .map_err(|e| AppError::io(&part_path, e))?;
+        stream_gguf_chunks(
+            &mut resp,
+            &mut file,
+            GgufStreamParams {
+                part_path: &part_path,
+                initial_downloaded: 0,
+                completed_before,
+                total_all_bytes,
+            },
+            cancel,
+            on_progress,
+        )
+        .await?;
     } else {
         return Err(AppError::Message(format!(
             "GGUF download failed with HTTP {} for '{url}'",

@@ -35,6 +35,12 @@ pub struct PersistedSshNode {
     pub display_name: String,
     pub target: String,
     #[serde(default)]
+    pub cache_dir: Option<String>,
+    #[serde(default)]
+    pub registry_mirror: Option<String>,
+    #[serde(default)]
+    pub hf_endpoint: Option<String>,
+    #[serde(default)]
     pub cached: Option<DeviceNodeDto>,
 }
 
@@ -419,6 +425,7 @@ pub fn probe_local_device() -> DeviceNodeDto {
             ssh_target: None,
             reachable: true,
             error_message: None,
+            runtime_warning: None,
             memory_pool_gb: pool_gb,
             total_memory_gb: total_gb,
             memory_bandwidth_gbps: bw,
@@ -517,6 +524,7 @@ pub fn probe_local_device() -> DeviceNodeDto {
             ssh_target: None,
             reachable: true,
             error_message: None,
+            runtime_warning: None,
             memory_pool_gb: pool_gb,
             total_memory_gb: if gpus.is_empty() {
                 sys_ram_gb
@@ -652,42 +660,79 @@ pub fn validate_ssh_target(raw: &str) -> Result<String, AppError> {
     Ok(target.to_string())
 }
 
-pub fn probe_ssh_device(
+#[derive(Debug, Clone)]
+pub struct SshProbeSnapshot {
+    pub device: DeviceNodeDto,
+    pub uid_gid: Option<(u32, u32)>,
+    pub docker_root_dir: Option<String>,
+    #[cfg(test)]
+    pub docker_accessible: bool,
+    #[cfg(test)]
+    pub has_nvidia_runtime: bool,
+}
+
+pub fn parse_ssh_docker_info(raw: &str) -> (bool, Option<String>, bool) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "__NO_DOCKER_ACCESS__" {
+        return (false, None, false);
+    }
+    let (root_raw, runtimes_raw) = trimmed.split_once('|').unwrap_or((trimmed, ""));
+    let docker_root = {
+        let r = root_raw.trim();
+        (!r.is_empty()).then(|| r.to_string())
+    };
+    let lower_runtimes = runtimes_raw.to_ascii_lowercase();
+    let has_nvidia =
+        lower_runtimes.contains("\"nvidia\"") || lower_runtimes.contains("nvidia-container");
+    (true, docker_root, has_nvidia)
+}
+
+pub fn probe_ssh_device_snapshot(
     device_id: &str,
     target: &str,
     display_name_override: Option<&str>,
-) -> Result<DeviceNodeDto, AppError> {
+) -> Result<SshProbeSnapshot, AppError> {
     let clean_target = validate_ssh_target(target)?;
     let script = concat!(
         "uname -s; ",
         "echo '---GPU---'; ",
-        "nvidia-smi --query-gpu=index,name,memory.total,memory.free,gpu_uuid --format=csv,noheader,nounits 2>/dev/null || true; ",
+        "nvidia-smi --query-gpu=index,name,memory.total,memory.free,gpu_uuid,driver_version --format=csv,noheader,nounits 2>/dev/null || true; ",
         "echo '---APPS---'; ",
         "nvidia-smi --query-compute-apps=gpu_uuid,pid --format=csv,noheader 2>/dev/null || true; ",
         "echo '---MGD_PIDS---'; ",
         "for c in $(docker ps -q --filter label=ccs.managed=true 2>/dev/null); do docker top \"$c\" -eo pid 2>/dev/null | tail -n +2; done || true; ",
         "echo '---MEM---'; ",
         "awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || sysctl -n hw.memsize 2>/dev/null || true; ",
+        "echo '---DOCKER---'; ",
+        "docker info --format '{{.DockerRootDir}}|{{json .Runtimes}}' 2>/dev/null || echo '__NO_DOCKER_ACCESS__'; ",
+        "echo '---UID---'; ",
+        "printf '%s:%s\\n' \"$(id -u)\" \"$(id -g)\"; ",
         "echo '---ENG---'; ",
         "command -v ollama >/dev/null 2>&1 && echo ollama; ",
-        "command -v vllm >/dev/null 2>&1 && echo vllm; ",
         "command -v llama-server >/dev/null 2>&1 && echo llama_cpp; ",
-        "command -v docker >/dev/null 2>&1 && echo docker; ",
-        "command -v python3 >/dev/null 2>&1 && python3 -c \"import sglang\" >/dev/null 2>&1 && echo sglang; ",
+        "command -v docker >/dev/null 2>&1 && echo docker_cli; ",
+        "command -v podman >/dev/null 2>&1 && echo podman; ",
+        "command -v apptainer >/dev/null 2>&1 && echo apptainer; ",
+        "command -v singularity >/dev/null 2>&1 && echo singularity; ",
         "command -v nvidia-container-runtime >/dev/null 2>&1 && echo nvidia_container_runtime; ",
+        "command -v nvidia-ctk >/dev/null 2>&1 && echo nvidia_ctk; ",
         "true"
     );
-    let output = Command::new("ssh")
-        .args([
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=5",
-            "-o",
-            "StrictHostKeyChecking=accept-new",
-            &clean_target,
-            script,
-        ])
+    let quoted_script = super::ssh_deploy::shell_quote(script);
+    let remote_sh = format!("sh -c {quoted_script}");
+    let mut cmd = Command::new("ssh");
+    cmd.args([
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=5",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        &clean_target,
+        &remote_sh,
+    ]);
+    apply_no_window(&mut cmd);
+    let output = cmd
         .output()
         .map_err(|e| AppError::Message(format!("Failed to execute ssh: {e}")))?;
 
@@ -707,6 +752,8 @@ pub fn probe_ssh_device(
     let mut apps_raw = String::new();
     let mut mgd_pids_raw = String::new();
     let mut mem_raw = String::new();
+    let mut docker_raw = String::new();
+    let mut uid_raw = String::new();
     let mut eng_raw = String::new();
 
     for line in stdout.lines() {
@@ -715,6 +762,8 @@ pub fn probe_ssh_device(
             "---APPS---" => section = "apps",
             "---MGD_PIDS---" => section = "mgd_pids",
             "---MEM---" => section = "mem",
+            "---DOCKER---" => section = "docker",
+            "---UID---" => section = "uid",
             "---ENG---" => section = "eng",
             _ => match section {
                 "os" if os_raw.is_empty() => {
@@ -734,6 +783,12 @@ pub fn probe_ssh_device(
                 }
                 "mem" if mem_raw.is_empty() => {
                     mem_raw.push_str(line.trim());
+                }
+                "docker" if docker_raw.is_empty() => {
+                    docker_raw.push_str(line.trim());
+                }
+                "uid" if uid_raw.is_empty() => {
+                    uid_raw.push_str(line.trim());
                 }
                 "eng" => {
                     eng_raw.push_str(line.trim());
@@ -800,12 +855,58 @@ pub fn probe_ssh_device(
         80.0
     };
 
-    let has_docker = eng_raw.lines().any(|line| line.trim() == "docker");
-    let mut installed_set: HashSet<LocalEngine> = eng_raw
-        .lines()
-        .filter_map(LocalEngine::from_str_opt)
-        .collect();
-    if has_docker && !gpus.is_empty() {
+    let (docker_accessible, docker_root_dir, docker_nvidia_runtime) =
+        parse_ssh_docker_info(&docker_raw);
+    let eng_lines: HashSet<&str> = eng_raw.lines().map(str::trim).collect();
+    let has_docker_cli = eng_lines.contains("docker_cli");
+    let has_nvidia_runtime = docker_nvidia_runtime
+        || eng_lines.contains("nvidia_container_runtime")
+        || eng_lines.contains("nvidia_ctk");
+    let docker_gpu_ready = docker_accessible && has_nvidia_runtime && !gpus.is_empty();
+
+    let runtime_warning = if !gpus.is_empty() && !docker_gpu_ready {
+        let mut alt = Vec::new();
+        if eng_lines.contains("podman") {
+            alt.push("podman");
+        }
+        if eng_lines.contains("apptainer") || eng_lines.contains("singularity") {
+            alt.push("apptainer");
+        }
+        let alt_suffix = if alt.is_empty() {
+            String::new()
+        } else {
+            format!(" (detected: {})", alt.join(", "))
+        };
+        if !has_docker_cli {
+            Some(format!(
+                "Docker is not installed on {clean_target}{alt_suffix}; container deploy requires Docker + NVIDIA Container Toolkit or an external endpoint tunnel."
+            ))
+        } else if !docker_accessible {
+            Some(format!(
+                "Current SSH user cannot access the Docker daemon on {clean_target} (add user to the docker group){alt_suffix}."
+            ))
+        } else {
+            Some(format!(
+                "Docker on {clean_target} lacks NVIDIA GPU runtime support (run nvidia-ctk runtime configure --runtime=docker){alt_suffix}."
+            ))
+        }
+    } else {
+        None
+    };
+
+    let uid_gid = uid_raw
+        .trim()
+        .split_once(':')
+        .and_then(|(u, g)| Some((u.trim().parse::<u32>().ok()?, g.trim().parse::<u32>().ok()?)));
+
+    let mut installed_set: HashSet<LocalEngine> = HashSet::new();
+    if eng_lines.contains("ollama") {
+        installed_set.insert(LocalEngine::Ollama);
+    }
+    if eng_lines.contains("llama_cpp") {
+        installed_set.insert(LocalEngine::LlamaCpp);
+    }
+    if docker_gpu_ready {
         installed_set.insert(LocalEngine::Sglang);
         installed_set.insert(LocalEngine::Vllm);
     }
@@ -840,24 +941,41 @@ pub fn probe_ssh_device(
         format!("{clean_target} ({pool_gb:.0} GB)")
     };
 
-    Ok(DeviceNodeDto {
-        device_id: device_id.to_string(),
-        display_name: display_name_override
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or(fallback_label),
-        kind: DeviceKind::Ssh,
-        vendor,
-        os_family,
-        matched_sku_id,
-        ssh_target: Some(clean_target),
-        reachable: true,
-        error_message: None,
-        memory_pool_gb: pool_gb,
-        total_memory_gb,
-        memory_bandwidth_gbps: bw,
-        gpus,
-        engines,
+    Ok(SshProbeSnapshot {
+        device: DeviceNodeDto {
+            device_id: device_id.to_string(),
+            display_name: display_name_override
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or(fallback_label),
+            kind: DeviceKind::Ssh,
+            vendor,
+            os_family,
+            matched_sku_id,
+            ssh_target: Some(clean_target),
+            reachable: true,
+            error_message: None,
+            runtime_warning,
+            memory_pool_gb: pool_gb,
+            total_memory_gb,
+            memory_bandwidth_gbps: bw,
+            gpus,
+            engines,
+        },
+        uid_gid,
+        docker_root_dir,
+        #[cfg(test)]
+        docker_accessible,
+        #[cfg(test)]
+        has_nvidia_runtime,
     })
+}
+
+pub fn probe_ssh_device(
+    device_id: &str,
+    target: &str,
+    display_name_override: Option<&str>,
+) -> Result<DeviceNodeDto, AppError> {
+    probe_ssh_device_snapshot(device_id, target, display_name_override).map(|s| s.device)
 }

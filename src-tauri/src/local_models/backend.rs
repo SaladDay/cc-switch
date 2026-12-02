@@ -200,8 +200,8 @@ impl InProcessLocalBackend {
                             || c.name == expected_name
                     });
                     svc.status = match found {
-                        Some(_) => ServiceStatus::Stopped,
-                        None => ServiceStatus::Stopped,
+                        Some(info) if info.running => ServiceStatus::TunnelDisconnected,
+                        Some(_) | None => ServiceStatus::Stopped,
                     };
                 }
                 Some(None) => {
@@ -229,6 +229,7 @@ fn unreachable_ssh_node(ssh: &PersistedSshNode, error_message: String) -> Device
         ssh_target: Some(ssh.target.clone()),
         reachable: false,
         error_message: Some(error_message),
+        runtime_warning: None,
         memory_pool_gb: 24.0,
         total_memory_gb: 24.0,
         memory_bandwidth_gbps: 600.0,
@@ -299,6 +300,18 @@ impl LocalModelHostBackend for InProcessLocalBackend {
             device_id: device.device_id.clone(),
             display_name: device.display_name.clone(),
             target: req.target.trim().to_string(),
+            cache_dir: req
+                .cache_dir
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            registry_mirror: req
+                .registry_mirror
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            hf_endpoint: req
+                .hf_endpoint
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
             cached: Some(device.clone()),
         });
         nodes_state.active_device_id = device.device_id.clone();

@@ -395,13 +395,13 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
         onOpenChange={setSshOpen}
         isScanning={scanSsh.isPending}
         isSaving={addSsh.isPending}
-        onScan={async (target, displayName) => {
-          const res = await scanSsh.mutateAsync({ target, displayName });
+        onScan={async (req) => {
+          const res = await scanSsh.mutateAsync(req);
           return res.device;
         }}
-        onSave={async (target, displayName) => {
+        onSave={async (req) => {
           try {
-            await addSsh.mutateAsync({ target, displayName });
+            await addSsh.mutateAsync(req);
             setSshOpen(false);
             toast.success(t("localModels.ssh.added"));
           } catch (err) {

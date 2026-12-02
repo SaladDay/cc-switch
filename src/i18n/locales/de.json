@@ -5326,7 +5326,8 @@
       "external": "Extern",
       "stopped": "Gestoppt",
       "error": "Fehler",
-      "autoUpgradeOnBind": "Beim Verbinden optimiert"
+      "autoUpgradeOnBind": "Beim Verbinden optimiert",
+      "tunnelDisconnected": "Tunnel getrennt"
     },
     "engine": {
       "ollama": "Ollama",
@@ -5427,7 +5428,14 @@
       "namePlaceholder": "Lab GPU server",
       "probe": "Test connection",
       "save": "Save machine",
-      "added": "Added remote machine"
+      "added": "Added remote machine",
+      "advanced": "Erweiterter Speicher & Mirror (optional)",
+      "cacheDirLabel": "Entferntes Cache-Verzeichnis",
+      "cacheDirPlaceholder": "/data/hf-cache",
+      "registryMirrorLabel": "Container-Registry-Mirror",
+      "registryMirrorPlaceholder": "docker.1ms.run",
+      "hfEndpointLabel": "HuggingFace-Mirror-Endpunkt",
+      "hfEndpointPlaceholder": "https://hf-mirror.com"
     },
     "remove": {
       "title": "{{name}} entfernen",

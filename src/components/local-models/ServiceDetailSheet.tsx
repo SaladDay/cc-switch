@@ -55,6 +55,11 @@ function getServiceStatusMeta(status: ServiceStatus) {
         isActive: false,
         labelKey: "localModels.status.stopped" as const,
       };
+    case "tunnelDisconnected":
+      return {
+        isActive: false,
+        labelKey: "localModels.status.tunnelDisconnected" as const,
+      };
     case "error":
       return {
         isActive: false,

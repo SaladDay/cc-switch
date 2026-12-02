@@ -31,7 +31,7 @@ use super::ssh_deploy::{
     stop_remote_managed_container, RemoteDockerLaunchSpec,
 };
 use super::types::{
-    DeployProgressEvent, DeployRequest, DeployStartResponse, DeployStage, LocalEngine,
+    DeployProgressEvent, DeployRequest, DeployStage, DeployStartResponse, LocalEngine,
     LocalServiceDto, ServiceStatus, UpgradeContextResult,
 };
 use super::CancellationToken;
@@ -243,7 +243,10 @@ impl LocalRuntimeManager {
         let served_name = if recipe.engine == LocalEngine::Ollama {
             sanitize_ollama_coding_variant_name(
                 &recipe.artifact.repo,
-                recipe.context_policy.min_tokens.max(MIN_CODING_CONTEXT_TOKENS),
+                recipe
+                    .context_policy
+                    .min_tokens
+                    .max(MIN_CODING_CONTEXT_TOKENS),
             )
         } else {
             recipe.artifact.repo.clone()
@@ -723,14 +726,16 @@ impl LocalRuntimeManager {
         let weight_bytes = (ctx.recipe.artifact.weight_gb * (GIB_BYTES as f64)).round() as u64;
         let ctx_tok = ContextTokens::new(ctx.target_ctx).unwrap_or(ContextTokens::K64);
         let est = estimate_vram(
-            weight_bytes,
-            ctx.model.kv_arch(),
+            &super::domain::VramBudgetParams {
+                weight_bytes,
+                kv_arch: ctx.model.kv_arch(),
+                kv: kv_dtype,
+                tp: NonZeroU8::MIN,
+                runtime_class: EngineRuntimeClass::CudaPaged,
+                budget_bytes: u64::MAX,
+            },
             ctx_tok,
-            kv_dtype,
-            NonZeroU8::MIN,
-            EngineRuntimeClass::CudaPaged,
             1,
-            u64::MAX,
         );
         let required_vram_gb = ((est.total_bytes as f64 / GIB_BYTES as f64) * 10.0).ceil() / 10.0;
         let gpu_indices = select_free_gpus(&gpu_slots, required_vram_gb)?;
@@ -754,9 +759,7 @@ impl LocalRuntimeManager {
             49100
         })?;
         let remote_port = probe_remote_free_port(&ssh_target).await?;
-        let hf_cache_host_dir = probe_remote_hf_cache_dir(&ssh_target)
-            .await
-            .unwrap_or(None);
+        let hf_cache_host_dir = probe_remote_hf_cache_dir(&ssh_target).await.unwrap_or(None);
         let container_name = container_name_for_source(&ctx.source_id);
 
         ctx.emit(
@@ -856,11 +859,9 @@ impl LocalRuntimeManager {
         let mut guard = self.children.lock().await;
         if let Some(mut running) = guard.remove(source_id) {
             let _ = running.child.start_kill();
-            let _ = tokio::time::timeout(
-                Duration::from_secs(3),
-                Box::into_pin(running.child.wait()),
-            )
-            .await;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(3), Box::into_pin(running.child.wait()))
+                    .await;
         }
     }
 
@@ -1033,12 +1034,10 @@ impl LocalRuntimeManager {
             }
             if attempt > 0 && attempt % 5 == 0 {
                 if let Ok(state_opt) = remote_container_state(ssh_target, container_name).await {
-                    let exited = match state_opt.as_deref() {
-                        Some("running") | Some("created") => false,
-                        _ => true,
-                    };
+                    let exited = !matches!(state_opt.as_deref(), Some("running") | Some("created"));
                     if exited {
-                        let logs = read_remote_container_logs_tail(ssh_target, container_name).await;
+                        let logs =
+                            read_remote_container_logs_tail(ssh_target, container_name).await;
                         return Err(AppError::Message(if logs.is_empty() {
                             format!(
                                 "Remote container '{container_name}' exited before becoming ready (state: {:?})",
@@ -1104,9 +1103,13 @@ impl LocalRuntimeManager {
                 fresh_port
             };
 
-            let tunnel_child =
-                open_ssh_tunnel(&ssh_target, local_port, remote_port, &CancellationToken::never())
-                    .await?;
+            let tunnel_child = open_ssh_tunnel(
+                &ssh_target,
+                local_port,
+                remote_port,
+                &CancellationToken::never(),
+            )
+            .await?;
             {
                 let mut guard = self.children.lock().await;
                 if let Some(mut old) = guard.remove(source_id) {
@@ -1127,7 +1130,9 @@ impl LocalRuntimeManager {
 
             let (_tx, mut rx) = watch::channel(false);
             let endpoint_url = format!("http://127.0.0.1:{local_port}");
-            return self.wait_for_openai_health(&endpoint_url, &mut rx, 90).await;
+            return self
+                .wait_for_openai_health(&endpoint_url, &mut rx, 90)
+                .await;
         }
 
         if rec.engine == LocalEngine::Ollama {
@@ -1154,11 +1159,9 @@ impl LocalRuntimeManager {
         };
         if let Some(mut running) = removed_child {
             let _ = running.child.start_kill();
-            let _ = tokio::time::timeout(
-                Duration::from_secs(3),
-                Box::into_pin(running.child.wait()),
-            )
-            .await;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(3), Box::into_pin(running.child.wait()))
+                    .await;
             if !running.is_remote {
                 return Ok(());
             }
@@ -1293,7 +1296,8 @@ impl LocalRuntimeManager {
             let mut guard = self.children.lock().await;
             let to_stop: Vec<String> = guard
                 .iter()
-                .filter_map(|(id, child)| (!child.keep_alive).then(|| id.clone()))
+                .filter(|(_, child)| !child.keep_alive)
+                .map(|(id, _)| id.clone())
                 .collect();
             for id in to_stop {
                 if let Some(running) = guard.remove(&id) {
@@ -1308,15 +1312,14 @@ impl LocalRuntimeManager {
                 running.source_id
             );
             let _ = running.child.start_kill();
-            let _ = tokio::time::timeout(
-                Duration::from_secs(2),
-                Box::into_pin(running.child.wait()),
-            )
-            .await;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(2), Box::into_pin(running.child.wait()))
+                    .await;
             if running.is_remote {
-                if let (Some(target), Some(container)) =
-                    (running.ssh_target.as_deref(), running.remote_container_name.as_deref())
-                {
+                if let (Some(target), Some(container)) = (
+                    running.ssh_target.as_deref(),
+                    running.remote_container_name.as_deref(),
+                ) {
                     let _ = tokio::time::timeout(
                         Duration::from_secs(5),
                         stop_remote_managed_container(target, container),

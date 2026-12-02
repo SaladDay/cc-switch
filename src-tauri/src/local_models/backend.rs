@@ -19,7 +19,7 @@ use super::ssh_deploy::{
 use super::types::{
     BindToolsRequest, BindToolsResult, DeployRequest, DeployStartResponse, DeviceKind,
     DeviceNodeDto, HardwareVendor, LocalEngine, LocalModelsOverview, OsFamily,
-    RemoveServiceRequest, ServiceStatus, SshScanRequest, SshScanResult, UpgradeContextResult,
+    RemoveServiceRequest, ServiceStatus, SshScanRequest, SshScanResult,
 };
 
 pub trait LocalModelHostBackend: Send + Sync {
@@ -53,11 +53,6 @@ pub trait LocalModelHostBackend: Send + Sync {
         &self,
         job_id: &str,
     ) -> impl std::future::Future<Output = Result<bool, AppError>> + Send;
-    fn upgrade_context(
-        &self,
-        state: &AppState,
-        source_id: &str,
-    ) -> impl std::future::Future<Output = Result<UpgradeContextResult, AppError>> + Send;
     fn start_service(
         &self,
         source_id: &str,
@@ -110,7 +105,9 @@ impl InProcessLocalBackend {
             let disp = ssh.display_name.clone();
             let probe_res = tokio::time::timeout(
                 Duration::from_secs(6),
-                tokio::task::spawn_blocking(move || probe_ssh_device(&dev_id, &target, Some(&disp))),
+                tokio::task::spawn_blocking(move || {
+                    probe_ssh_device(&dev_id, &target, Some(&disp))
+                }),
             )
             .await;
 
@@ -138,7 +135,10 @@ impl InProcessLocalBackend {
             let _ = save_nodes_state(&nodes_state);
         }
 
-        let active_id = if devices.iter().any(|d| d.device_id == nodes_state.active_device_id) {
+        let active_id = if devices
+            .iter()
+            .any(|d| d.device_id == nodes_state.active_device_id)
+        {
             nodes_state.active_device_id
         } else {
             "local".to_string()
@@ -274,10 +274,7 @@ impl LocalModelHostBackend for InProcessLocalBackend {
     }
 
     async fn scan_ssh_device(&self, req: SshScanRequest) -> Result<SshScanResult, AppError> {
-        let temp_id = format!(
-            "ssh-{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..8]
-        );
+        let temp_id = format!("ssh-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let target = req.target;
         let display = req.display_name;
         let device = tokio::task::spawn_blocking(move || {
@@ -289,10 +286,7 @@ impl LocalModelHostBackend for InProcessLocalBackend {
     }
 
     async fn add_ssh_device(&self, req: SshScanRequest) -> Result<DeviceNodeDto, AppError> {
-        let device_id = format!(
-            "ssh-{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..8]
-        );
+        let device_id = format!("ssh-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let target = req.target.clone();
         let display = req.display_name.clone();
         let device = tokio::task::spawn_blocking(move || {
@@ -332,34 +326,6 @@ impl LocalModelHostBackend for InProcessLocalBackend {
 
     async fn cancel_deploy(&self, job_id: &str) -> Result<bool, AppError> {
         self.runtime.cancel_deploy(job_id).await
-    }
-
-    async fn upgrade_context(
-        &self,
-        state: &AppState,
-        source_id: &str,
-    ) -> Result<UpgradeContextResult, AppError> {
-        let services = discover_services(&state.db, "local").await?;
-        let target_service = services
-            .into_iter()
-            .find(|s| s.source_id == source_id)
-            .ok_or_else(|| {
-                AppError::InvalidInput(format!("Local service '{source_id}' not found"))
-            })?;
-
-        if target_service.engine != LocalEngine::Ollama {
-            return Err(AppError::InvalidInput(
-                "Context upgrade is only required for Ollama services".into(),
-            ));
-        }
-
-        self.runtime
-            .upgrade_ollama_context(
-                &target_service.endpoint_url,
-                &target_service.served_name,
-                MIN_CODING_CONTEXT_TOKENS,
-            )
-            .await
     }
 
     async fn start_service(&self, source_id: &str) -> Result<(), AppError> {

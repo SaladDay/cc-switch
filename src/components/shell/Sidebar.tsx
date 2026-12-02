@@ -282,8 +282,7 @@ function MainDirectory({
       page: "localModels",
       label: t("nav.localModels"),
       icon: Cpu,
-      trailing:
-        localRunningCount > 0 ? String(localRunningCount) : undefined,
+      trailing: localRunningCount > 0 ? String(localRunningCount) : undefined,
     },
     { page: "mcp", label: "MCP", icon: Server },
     { page: "skills", label: "Skills", icon: SkillsIcon },

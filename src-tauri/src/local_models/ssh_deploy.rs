@@ -116,10 +116,14 @@ pub fn container_port_for_engine(engine: LocalEngine) -> Result<u16, AppError> {
 
 pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String>, AppError> {
     let container_name = validate_container_name(&spec.container_name)?;
-    let source_id = SourceId::parse(&spec.source_id)
-        .map_err(|e| AppError::InvalidInput(e.to_string()))?;
+    let source_id =
+        SourceId::parse(&spec.source_id).map_err(|e| AppError::InvalidInput(e.to_string()))?;
     let model_repo = spec.model_repo.trim();
-    if model_repo.is_empty() || model_repo.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if model_repo.is_empty()
+        || model_repo
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
         return Err(AppError::InvalidInput(format!(
             "Invalid model repository identifier: {}",
             spec.model_repo
@@ -634,8 +638,7 @@ pub async fn stop_remote_managed_container(
         "stop".to_string(),
         clean_name.to_string(),
     ]);
-    let (ok, _, stderr) =
-        run_ssh_command(ssh_target, &cmd, 8, &CancellationToken::never()).await?;
+    let (ok, _, stderr) = run_ssh_command(ssh_target, &cmd, 8, &CancellationToken::never()).await?;
     if !ok {
         return Err(AppError::Message(format!(
             "Failed to stop remote container '{clean_name}': {}",
@@ -666,8 +669,7 @@ pub async fn remove_remote_managed_container(
         "-f".to_string(),
         clean_name.to_string(),
     ]);
-    let (ok, _, stderr) =
-        run_ssh_command(ssh_target, &cmd, 8, &CancellationToken::never()).await?;
+    let (ok, _, stderr) = run_ssh_command(ssh_target, &cmd, 8, &CancellationToken::never()).await?;
     if !ok {
         return Err(AppError::Message(format!(
             "Failed to remove remote container '{clean_name}': {}",

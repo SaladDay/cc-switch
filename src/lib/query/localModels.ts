@@ -103,7 +103,8 @@ export function useStopLocalServiceMutation() {
 export function useRemoveLocalServiceMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (req: RemoveServiceRequest) => localModelsApi.removeService(req),
+    mutationFn: (req: RemoveServiceRequest) =>
+      localModelsApi.removeService(req),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
       void qc.invalidateQueries({ queryKey: ["providers"] });

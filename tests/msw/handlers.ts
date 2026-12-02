@@ -777,14 +777,6 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/local_models_cancel_deploy`, () =>
     success(true),
   ),
-  http.post(`${TAURI_ENDPOINT}/local_models_upgrade_context`, () =>
-    success({
-      oldSourceId: "ccs-local:old",
-      newSourceId: "ccs-local:new",
-      newServedName: "qwen3:8b",
-      effectiveContext: 65536,
-    }),
-  ),
   http.post(`${TAURI_ENDPOINT}/local_models_start_service`, () =>
     success(null),
   ),

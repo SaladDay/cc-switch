@@ -321,9 +321,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
               onBindTools={(svc) => setBindService(svc)}
               onStartService={(sid) => {
                 void startService.mutateAsync(sid).catch((err) => {
-                  toast.error(
-                    err instanceof Error ? err.message : String(err),
-                  );
+                  toast.error(err instanceof Error ? err.message : String(err));
                 });
               }}
               onOpenDetail={(svc) => setDetailService(svc)}

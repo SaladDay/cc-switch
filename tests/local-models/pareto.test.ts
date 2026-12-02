@@ -90,9 +90,9 @@ describe("Pareto frontier geometry", () => {
     );
     expect(geometry.xTicks).toEqual([10, 15, 20, 25, 30, 35, 40]);
     expect(geometry.yTicks).toEqual([50, 60, 70, 80, 90]);
-    expect(geometry.points.find((p) => p.modelId === "qwen3-8b")?.isSweetSpot).toBe(
-      true,
-    );
+    expect(
+      geometry.points.find((p) => p.modelId === "qwen3-8b")?.isSweetSpot,
+    ).toBe(true);
     expect(
       geometry.points.find((p) => p.modelId === "qwen25-coder-7b")?.isPareto,
     ).toBe(false);

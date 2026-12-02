@@ -39,10 +39,7 @@ function isChartCandidate(model: DiscoverModel): boolean {
   );
 }
 
-function toParetoPoint(
-  model: DiscoverModel,
-  isPareto: boolean,
-): ParetoPoint {
+function toParetoPoint(model: DiscoverModel, isPareto: boolean): ParetoPoint {
   return {
     modelId: model.modelId,
     displayName: model.displayName,
@@ -55,9 +52,7 @@ function toParetoPoint(
   };
 }
 
-export function extractParetoFrontier(
-  models: DiscoverModel[],
-): ParetoPoint[] {
+export function extractParetoFrontier(models: DiscoverModel[]): ParetoPoint[] {
   const candidates = models
     .filter(isChartCandidate)
     .map((m) => toParetoPoint(m, false));

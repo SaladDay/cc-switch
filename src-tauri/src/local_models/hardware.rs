@@ -7,6 +7,7 @@ use std::process::Command;
 
 use super::discovery::atomic_write_json;
 use super::domain::{calc_vram_budget_from_gpus, GpuSlot};
+#[cfg(target_os = "macos")]
 use super::engine_installer::managed_mlx_python_path;
 use super::types::{
     DeviceKind, DeviceNodeDto, EngineAvailabilityDto, GpuDescriptorDto, HardwareVendor,
@@ -84,11 +85,7 @@ pub fn resolve_binary_path(bin: &str) -> Option<String> {
     None
 }
 
-fn detect_tool_binary(
-    engine: LocalEngine,
-    bin: &str,
-    version_arg: &str,
-) -> EngineAvailabilityDto {
+fn detect_tool_binary(engine: LocalEngine, bin: &str, version_arg: &str) -> EngineAvailabilityDto {
     let path_opt = resolve_binary_path(bin);
 
     let version = path_opt
@@ -262,9 +259,7 @@ fn infer_apple_bandwidth_gbps(chip_name: &str, total_gb: f64) -> f64 {
         150.0
     } else if lower.contains("pro") {
         200.0
-    } else if lower.contains("m4") {
-        120.0
-    } else if total_gb >= 24.0 {
+    } else if lower.contains("m4") || total_gb >= 24.0 {
         120.0
     } else {
         100.0
@@ -337,7 +332,7 @@ pub fn probe_local_device() -> DeviceNodeDto {
         let matched_sku_id = infer_apple_sku_id(&chip, total_gb);
         let mlx = detect_mlx_engine();
 
-        return DeviceNodeDto {
+        DeviceNodeDto {
             device_id: "local".to_string(),
             display_name: format!("{chip} · {:.0} GB", total_gb),
             kind: DeviceKind::Local,
@@ -362,7 +357,7 @@ pub fn probe_local_device() -> DeviceNodeDto {
                 in_use_by_external: false,
             }],
             engines: vec![ollama, mlx, llama_cpp],
-        };
+        }
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -376,10 +371,7 @@ pub fn probe_local_device() -> DeviceNodeDto {
         );
         let apps_out = run_command_stdout(
             "nvidia-smi",
-            &[
-                "--query-compute-apps=gpu_uuid,pid",
-                "--format=csv,noheader",
-            ],
+            &["--query-compute-apps=gpu_uuid,pid", "--format=csv,noheader"],
         );
         let gpus = nvidia_out
             .as_deref()
@@ -531,10 +523,8 @@ pub fn probe_ssh_device(
             "---MEM---" => section = "mem",
             "---ENG---" => section = "eng",
             _ => match section {
-                "os" => {
-                    if os_raw.is_empty() {
-                        os_raw.push_str(line.trim());
-                    }
+                "os" if os_raw.is_empty() => {
+                    os_raw.push_str(line.trim());
                 }
                 "gpu" => {
                     gpu_raw.push_str(line);
@@ -548,10 +538,8 @@ pub fn probe_ssh_device(
                     mgd_pids_raw.push_str(line);
                     mgd_pids_raw.push('\n');
                 }
-                "mem" => {
-                    if mem_raw.is_empty() {
-                        mem_raw.push_str(line.trim());
-                    }
+                "mem" if mem_raw.is_empty() => {
+                    mem_raw.push_str(line.trim());
                 }
                 "eng" => {
                     eng_raw.push_str(line.trim());

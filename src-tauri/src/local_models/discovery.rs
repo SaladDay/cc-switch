@@ -8,9 +8,7 @@ use std::time::Duration;
 
 use super::catalog::match_catalog_model_id_by_served_name;
 use super::domain::{ContextTokens, M1ObservedContext, SourceId, MIN_CODING_CONTEXT_TOKENS};
-use super::types::{
-    ActiveBindingDto, BindableAppId, LocalEngine, LocalServiceDto, ServiceStatus,
-};
+use super::types::{ActiveBindingDto, BindableAppId, LocalEngine, LocalServiceDto, ServiceStatus};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,7 +47,10 @@ pub(crate) fn atomic_write_json<T: Serialize + ?Sized>(
         std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
     }
     let json = serde_json::to_string_pretty(value).map_err(|e| {
-        AppError::Config(format!("failed to serialize JSON for {}: {e}", path.display()))
+        AppError::Config(format!(
+            "failed to serialize JSON for {}: {e}",
+            path.display()
+        ))
     })?;
     let file_name = path
         .file_name()
@@ -62,9 +63,11 @@ pub(crate) fn atomic_write_json<T: Serialize + ?Sized>(
     ));
     {
         use std::io::Write;
-        let mut file =
-            std::fs::File::create(&tmp_path).map_err(|e| AppError::io(&tmp_path, e))?;
-        if let Err(e) = file.write_all(json.as_bytes()).and_then(|_| file.sync_all()) {
+        let mut file = std::fs::File::create(&tmp_path).map_err(|e| AppError::io(&tmp_path, e))?;
+        if let Err(e) = file
+            .write_all(json.as_bytes())
+            .and_then(|_| file.sync_all())
+        {
             let _ = std::fs::remove_file(&tmp_path);
             return Err(AppError::io(&tmp_path, e));
         }
@@ -102,7 +105,9 @@ pub fn upsert_persisted_service(record: PersistedServiceRecord) -> Result<(), Ap
     save_persisted_services(&records)
 }
 
-pub fn remove_persisted_service(source_id: &str) -> Result<Option<PersistedServiceRecord>, AppError> {
+pub fn remove_persisted_service(
+    source_id: &str,
+) -> Result<Option<PersistedServiceRecord>, AppError> {
     let mut records = load_persisted_services();
     let idx = records.iter().position(|r| r.source_id == source_id);
     let removed = idx.map(|i| records.remove(i));
@@ -201,11 +206,13 @@ pub async fn probe_ollama(
 ) -> (Option<String>, Vec<ProbedOllamaModel>) {
     let base = endpoint_url.trim_end_matches('/');
     let version = match client.get(format!("{base}/api/version")).send().await {
-        Ok(resp) if resp.status().is_success() => resp
-            .json::<serde_json::Value>()
-            .await
-            .ok()
-            .and_then(|v| v.get("version").and_then(|s| s.as_str()).map(str::to_string)),
+        Ok(resp) if resp.status().is_success() => {
+            resp.json::<serde_json::Value>().await.ok().and_then(|v| {
+                v.get("version")
+                    .and_then(|s| s.as_str())
+                    .map(str::to_string)
+            })
+        }
         Ok(resp) if !resp.status().is_server_error() => None,
         _ => return (None, Vec::new()),
     };
@@ -220,23 +227,20 @@ pub async fn probe_ollama(
         return (version, Vec::new());
     };
 
-    let ps_map: HashMap<String, Option<u32>> = match client
-        .get(format!("{base}/api/ps"))
-        .send()
-        .await
-    {
-        Ok(resp) if resp.status().is_success() => resp
-            .json::<OllamaPsResponse>()
-            .await
-            .map(|ps| {
-                ps.models
-                    .into_iter()
-                    .map(|m| (m.name, m.context_length))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        _ => HashMap::new(),
-    };
+    let ps_map: HashMap<String, Option<u32>> =
+        match client.get(format!("{base}/api/ps")).send().await {
+            Ok(resp) if resp.status().is_success() => resp
+                .json::<OllamaPsResponse>()
+                .await
+                .map(|ps| {
+                    ps.models
+                        .into_iter()
+                        .map(|m| (m.name, m.context_length))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => HashMap::new(),
+        };
 
     let mut out = Vec::with_capacity(tags.models.len());
     for model in tags.models {
@@ -283,11 +287,7 @@ pub async fn probe_openai_compat(
     endpoint_url: &str,
 ) -> Option<Vec<OpenAiModelEntry>> {
     let base = endpoint_url.trim_end_matches('/');
-    let resp = client
-        .get(format!("{base}/v1/models"))
-        .send()
-        .await
-        .ok()?;
+    let resp = client.get(format!("{base}/v1/models")).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -411,8 +411,16 @@ pub async fn discover_services(
     }
 
     let openai_endpoints = [
-        (LocalEngine::LmStudio, "http://127.0.0.1:1234", lmstudio_models),
-        (LocalEngine::LlamaCpp, "http://127.0.0.1:8080", llamacpp_models),
+        (
+            LocalEngine::LmStudio,
+            "http://127.0.0.1:1234",
+            lmstudio_models,
+        ),
+        (
+            LocalEngine::LlamaCpp,
+            "http://127.0.0.1:8080",
+            llamacpp_models,
+        ),
         (LocalEngine::Mlx, "http://127.0.0.1:8000", mlx_vllm_models),
         (LocalEngine::Sglang, "http://127.0.0.1:30000", sglang_models),
     ];
@@ -424,13 +432,11 @@ pub async fn discover_services(
         let matched_rec = persisted_by_url.get(url);
         let engine = matched_rec.map(|r| r.engine).unwrap_or(default_engine);
         for entry in entries {
-            let source_id = matched_rec
-                .map(|r| r.source_id.clone())
-                .unwrap_or_else(|| {
-                    SourceId::from_parts(engine, "local", &entry.id)
-                        .as_str()
-                        .to_string()
-                });
+            let source_id = matched_rec.map(|r| r.source_id.clone()).unwrap_or_else(|| {
+                SourceId::from_parts(engine, "local", &entry.id)
+                    .as_str()
+                    .to_string()
+            });
             if !seen_source_ids.insert(source_id.clone()) {
                 continue;
             }
@@ -484,7 +490,9 @@ pub async fn discover_services(
         let probe = probe_openai_compat(&client, &clean_url).await;
         let is_running = probe.is_some();
         seen_source_ids.insert(rec.source_id.clone());
-        let bound_tools = bindings_by_source.remove(&rec.source_id).unwrap_or_default();
+        let bound_tools = bindings_by_source
+            .remove(&rec.source_id)
+            .unwrap_or_default();
         let (effective_context, needs_context_upgrade) =
             classify_observed_context(rec.effective_context);
 

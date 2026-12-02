@@ -177,13 +177,6 @@ export interface BindToolsResult {
   warnings: string[];
 }
 
-export interface UpgradeContextResult {
-  oldSourceId: string;
-  newSourceId: string;
-  newServedName: string;
-  effectiveContext: number;
-}
-
 export interface SshScanRequest {
   target: string;
   displayName?: string;
@@ -213,8 +206,6 @@ export const localModelsApi = {
     invoke("local_models_start_deploy", { request }),
   cancelDeploy: (jobId: string): Promise<boolean> =>
     invoke("local_models_cancel_deploy", { jobId }),
-  upgradeContext: (sourceId: string): Promise<UpgradeContextResult> =>
-    invoke("local_models_upgrade_context", { sourceId }),
   startService: (sourceId: string): Promise<void> =>
     invoke("local_models_start_service", { sourceId }),
   stopService: (sourceId: string): Promise<void> =>

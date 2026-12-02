@@ -15,7 +15,9 @@ use tokio::sync::{Mutex, Notify};
 use crate::app_config::AppType;
 use crate::database::Database;
 use crate::error::AppError;
-use crate::local_models::catalog::{discover_models_for_device, find_recipe, CatalogLaunchTemplate, CATALOG};
+use crate::local_models::catalog::{
+    discover_models_for_device, find_recipe, CatalogLaunchTemplate, CATALOG,
+};
 use crate::local_models::discovery::{
     build_no_proxy_client, load_persisted_services, parse_ollama_num_ctx_from_show, probe_ollama,
     probe_openai_compat, upsert_persisted_service, PersistedServiceRecord,
@@ -23,7 +25,7 @@ use crate::local_models::discovery::{
 use crate::local_models::domain::{
     calc_vram_budget_from_gpus, compute_pareto_frontier_ids, compute_safe_auto_context,
     estimate_vram, select_free_gpus, ContextTokens, EngineRuntimeClass, GpuSlot, KvArch, KvDtype,
-    LoopbackUrl, M1ObservedContext, ServedName, SourceId, GIB_BYTES,
+    LoopbackUrl, M1ObservedContext, ServedName, SourceId, VramBudgetParams, GIB_BYTES,
 };
 use crate::local_models::engine_installer::{
     ensure_local_engine_ready, install_plan_for, managed_mlx_python_path, managed_venv_dir,
@@ -147,28 +149,18 @@ fn kv_math_covers_four_regimes_and_tp_replication() {
         global_bytes_per_tok_fp16: 32_768,
         fixed_state_bytes: 512 * 1024 * 1024,
     };
-    let est = estimate_vram(
-        18 * GIB_BYTES,
-        linear,
-        ContextTokens::K64,
-        KvDtype::Q8,
-        NonZeroU8::MIN,
-        EngineRuntimeClass::AppleMetalOrGguf,
-        1,
-        144 * GIB_BYTES,
-    );
+    let linear_params = VramBudgetParams {
+        weight_bytes: 18 * GIB_BYTES,
+        kv_arch: linear,
+        kv: KvDtype::Q8,
+        tp: NonZeroU8::MIN,
+        runtime_class: EngineRuntimeClass::AppleMetalOrGguf,
+        budget_bytes: 144 * GIB_BYTES,
+    };
+    let est = estimate_vram(&linear_params, ContextTokens::K64, 1);
     assert!(est.fits_within_85pct_budget);
 
-    let safe = compute_safe_auto_context(
-        18 * GIB_BYTES,
-        linear,
-        KvDtype::Q8,
-        NonZeroU8::MIN,
-        EngineRuntimeClass::AppleMetalOrGguf,
-        144 * GIB_BYTES,
-        1_048_576,
-        1_048_576,
-    );
+    let safe = compute_safe_auto_context(&linear_params, 1_048_576, 1_048_576);
     assert!(safe.is_some_and(|c| c.get() >= 262_144));
 }
 
@@ -228,8 +220,9 @@ fn parsers_handle_ollama_show_and_nvidia_smi() {
     let show_64k = json!({ "parameters": "num_ctx 65536\ntemperature 0.2" });
     assert_eq!(parse_ollama_num_ctx_from_show(&show_64k), 65_536);
 
-    let gpus =
-        parse_nvidia_smi_csv("0, NVIDIA RTX 4090, 24564, 23100\n1, NVIDIA RTX 4090, 24564, 24000\n");
+    let gpus = parse_nvidia_smi_csv(
+        "0, NVIDIA RTX 4090, 24564, 23100\n1, NVIDIA RTX 4090, 24564, 24000\n",
+    );
     assert_eq!(gpus.len(), 2);
     assert_eq!(gpus[0].index, 0);
     assert!((gpus[0].total_vram_gb - 24.0).abs() < 0.2);
@@ -276,9 +269,14 @@ fn db_local_source_lookup_and_partial_unique_index() {
         65_536,
     );
 
-    let (cfg, meta) =
-        build_local_provider_payload(&AppType::Claude, &svc, ContextTokens::K64).expect("claude cfg");
-    let mut p = Provider::with_id("local-keep-me".to_string(), "Test Local".to_string(), cfg, None);
+    let (cfg, meta) = build_local_provider_payload(&AppType::Claude, &svc, ContextTokens::K64)
+        .expect("claude cfg");
+    let mut p = Provider::with_id(
+        "local-keep-me".to_string(),
+        "Test Local".to_string(),
+        cfg,
+        None,
+    );
     p.sort_index = Some(42);
     p.created_at = Some(1_700_000_000_000);
     p.notes = Some("keep user note".to_string());
@@ -320,7 +318,10 @@ fn db_local_source_lookup_and_partial_unique_index() {
 #[tokio::test]
 async fn loopback_probe_ollama_and_openai_compat() {
     let app = Router::new()
-        .route("/api/version", get(|| async { Json(json!({ "version": "0.6.4" })) }))
+        .route(
+            "/api/version",
+            get(|| async { Json(json!({ "version": "0.6.4" })) }),
+        )
         .route(
             "/api/tags",
             get(|| async {
@@ -445,7 +446,9 @@ async fn loopback_upgrade_ollama_context_primary_and_legacy_fallback() {
         let recorded = fallback_calls.lock().await;
         assert_eq!(recorded.len(), 2);
         assert!(recorded[0].get("parameters").is_some());
-        let modelfile = recorded[1]["modelfile"].as_str().expect("modelfile payload");
+        let modelfile = recorded[1]["modelfile"]
+            .as_str()
+            .expect("modelfile payload");
         assert!(modelfile.contains("FROM qwen2.5-coder:7b"));
         assert!(modelfile.contains("PARAMETER num_ctx 65536"));
     }
@@ -488,14 +491,19 @@ async fn loopback_ollama_deploy_duplicate_guard_cancel_and_atomic_persist() {
     };
 
     let app = Router::new()
-        .route("/api/version", get(|| async { Json(json!({ "version": "0.6.4" })) }))
+        .route(
+            "/api/version",
+            get(|| async { Json(json!({ "version": "0.6.4" })) }),
+        )
         .route("/api/pull", post(pull_handler))
         .route(
             "/api/create",
-            post(|AxumState(st): AxumState<MockOllamaState>, Json(body): Json<Value>| async move {
-                st.create_calls.lock().await.push(body);
-                Json(json!({ "status": "success" }))
-            }),
+            post(
+                |AxumState(st): AxumState<MockOllamaState>, Json(body): Json<Value>| async move {
+                    st.create_calls.lock().await.push(body);
+                    Json(json!({ "status": "success" }))
+                },
+            ),
         )
         .with_state(server_state.clone());
 
@@ -741,12 +749,9 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
         .save_provider("claude", &fallback)
         .expect("save fallback");
 
-    let (remaining, unbind_warnings) = apply_bindings_for_service(
-        &state,
-        &svc,
-        &[BindableAppId::Codex, BindableAppId::Gemini],
-    )
-    .expect("unbind claude and opencode");
+    let (remaining, unbind_warnings) =
+        apply_bindings_for_service(&state, &svc, &[BindableAppId::Codex, BindableAppId::Gemini])
+            .expect("unbind claude and opencode");
     assert!(unbind_warnings.is_empty());
     assert_eq!(remaining.len(), 2);
 
@@ -814,8 +819,14 @@ fn gpu_scheduler_excludes_external_and_packs_smallest_tp_group() {
     ];
 
     assert_eq!(calc_vram_budget_from_gpus(&gpus), 44.0);
-    assert_eq!(select_free_gpus(&gpus, 18.0).expect("single idle gpu"), vec![1]);
-    assert_eq!(select_free_gpus(&gpus, 40.0).expect("tp2 idle gpus"), vec![1, 2]);
+    assert_eq!(
+        select_free_gpus(&gpus, 18.0).expect("single idle gpu"),
+        vec![1]
+    );
+    assert_eq!(
+        select_free_gpus(&gpus, 40.0).expect("tp2 idle gpus"),
+        vec![1, 2]
+    );
     assert!(matches!(
         select_free_gpus(&gpus, 50.0),
         Err(AppError::Message(msg)) if msg.contains("No free GPUs available")
@@ -929,17 +940,17 @@ fn engine_installer_paths_and_install_plans_match_os_policies() {
     assert_eq!(mac_ollama.steps[0].args, vec!["install", "ollama"]);
     assert!(!mac_ollama.steps[0].args.contains(&"--cask".to_string()));
 
-    let linux_ollama =
-        install_plan_for(LocalEngine::Ollama, OsFamily::Linux, "x86_64", |_| None)
-            .expect("linux ollama plan");
+    let linux_ollama = install_plan_for(LocalEngine::Ollama, OsFamily::Linux, "x86_64", |_| None)
+        .expect("linux ollama plan");
     assert_eq!(linux_ollama.steps[0].program, "sh");
     assert!(linux_ollama.steps[0].args[1].contains("https://ollama.com/install.sh"));
 
-    let win_ollama =
-        install_plan_for(LocalEngine::Ollama, OsFamily::Windows, "x86_64", |_| None)
-            .expect("windows ollama plan");
+    let win_ollama = install_plan_for(LocalEngine::Ollama, OsFamily::Windows, "x86_64", |_| None)
+        .expect("windows ollama plan");
     assert_eq!(win_ollama.steps[0].program, "winget");
-    assert!(win_ollama.steps[0].args.contains(&"Ollama.Ollama".to_string()));
+    assert!(win_ollama.steps[0]
+        .args
+        .contains(&"Ollama.Ollama".to_string()));
 
     let mlx_uv = install_plan_for(LocalEngine::Mlx, OsFamily::Macos, "aarch64", |bin| {
         (bin == "uv").then(|| "/opt/homebrew/bin/uv".to_string())
@@ -963,10 +974,11 @@ fn engine_installer_paths_and_install_plans_match_os_policies() {
     assert!(install_plan_for(LocalEngine::Vllm, OsFamily::Linux, "x86_64", |_| None).is_err());
     assert!(install_plan_for(LocalEngine::Sglang, OsFamily::Macos, "aarch64", |_| None).is_err());
 
-    let win_llama =
-        install_plan_for(LocalEngine::LlamaCpp, OsFamily::Windows, "x86_64", |_| None)
-            .expect("win llama plan");
-    assert!(win_llama.steps[0].args.contains(&"ggml.llama.cpp".to_string()));
+    let win_llama = install_plan_for(LocalEngine::LlamaCpp, OsFamily::Windows, "x86_64", |_| None)
+        .expect("win llama plan");
+    assert!(win_llama.steps[0]
+        .args
+        .contains(&"ggml.llama.cpp".to_string()));
 }
 
 #[tokio::test]
@@ -1008,11 +1020,15 @@ fn catalog_parses_launch_templates_and_ssh_deploy_builds_safe_loopback_commands(
     })
     .expect("docker args");
 
-    assert!(args.windows(2).any(|w| w == ["--label", "ccs.managed=true"]));
+    assert!(args
+        .windows(2)
+        .any(|w| w == ["--label", "ccs.managed=true"]));
     assert!(args
         .windows(2)
         .any(|w| w[0] == "--label" && w[1] == format!("ccs.source_id={source_id}")));
-    assert!(args.windows(2).any(|w| w == ["-p", "127.0.0.1:39123:30000"]));
+    assert!(args
+        .windows(2)
+        .any(|w| w == ["-p", "127.0.0.1:39123:30000"]));
     assert!(!args.iter().any(|a| a.contains("0.0.0.0:39123")));
     assert!(args.windows(2).any(|w| w == ["--gpus", "\"device=1,2\""]));
     assert!(args.contains(&"--ipc=host".to_string()));
@@ -1041,7 +1057,9 @@ fn catalog_parses_launch_templates_and_ssh_deploy_builds_safe_loopback_commands(
     .expect("vllm args");
 
     assert!(vllm_args.contains(&"custom/vllm:test".to_string()));
-    assert!(vllm_args.windows(2).any(|w| w == ["-p", "127.0.0.1:39124:8000"]));
+    assert!(vllm_args
+        .windows(2)
+        .any(|w| w == ["-p", "127.0.0.1:39124:8000"]));
     assert!(vllm_args
         .windows(2)
         .any(|w| w == ["--tensor-parallel-size", "2"]));
@@ -1055,7 +1073,8 @@ fn catalog_parses_launch_templates_and_ssh_deploy_builds_safe_loopback_commands(
 
     let quoted = shell_quote("a'b;rm");
     assert_eq!(quoted, "'a'\"'\"'b;rm'");
-    let cmd = build_ssh_remote_command(&["docker".to_string(), "rm".to_string(), "ccs-x".to_string()]);
+    let cmd =
+        build_ssh_remote_command(&["docker".to_string(), "rm".to_string(), "ccs-x".to_string()]);
     assert_eq!(cmd, "'docker' 'rm' 'ccs-x'");
 
     let parsed = parse_remote_containers_output(
@@ -1146,7 +1165,10 @@ async fn real_e2e_local_ollama_auto_install_pull_upgrade_and_infer() {
     .await
     .expect("ensure_local_engine_ready(Ollama) succeeds");
     assert!(avail.installed, "Ollama executable should be detected");
-    assert!(avail.running, "Ollama daemon should be running on 127.0.0.1:11434");
+    assert!(
+        avail.running,
+        "Ollama daemon should be running on 127.0.0.1:11434"
+    );
 
     let client = build_no_proxy_client(std::time::Duration::from_secs(600));
     let pull_resp = client
@@ -1199,7 +1221,11 @@ async fn real_e2e_local_ollama_auto_install_pull_upgrade_and_infer() {
         .send()
         .await
         .expect("chat completions call");
-    assert!(chat_resp.status().is_success(), "inference HTTP {}", chat_resp.status());
+    assert!(
+        chat_resp.status().is_success(),
+        "inference HTTP {}",
+        chat_resp.status()
+    );
     let chat_json: Value = chat_resp.json().await.expect("parse chat JSON");
     let content = chat_json["choices"][0]["message"]["content"]
         .as_str()
@@ -1207,7 +1233,10 @@ async fn real_e2e_local_ollama_auto_install_pull_upgrade_and_infer() {
         .trim()
         .to_string();
     assert!(!content.is_empty(), "assistant reply must not be empty");
-    println!("[ollama-e2e] upgraded={} reply={content}", upgrade.new_served_name);
+    println!(
+        "[ollama-e2e] upgraded={} reply={content}",
+        upgrade.new_served_name
+    );
 
     let _ = client
         .post("http://127.0.0.1:11434/api/generate")
@@ -1274,8 +1303,11 @@ async fn real_e2e_ssh_zju_a100_2_probe_gpu_guard_and_loopback_tunnel() {
         }
     }
 
-    let remote_port = probe_remote_free_port(target).await.expect("probe remote free port");
-    let local_listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("ephemeral local port");
+    let remote_port = probe_remote_free_port(target)
+        .await
+        .expect("probe remote free port");
+    let local_listener =
+        std::net::TcpListener::bind(("127.0.0.1", 0)).expect("ephemeral local port");
     let local_port = local_listener.local_addr().expect("local addr").port();
     drop(local_listener);
 
@@ -1361,8 +1393,14 @@ HTTPServer(('0.0.0.0', 8000), H).serve_forever()"#;
         let managed_list = inspect_remote_managed_containers(target)
             .await
             .map_err(|e| e.to_string())?;
-        if !managed_list.iter().any(|c| c.name == managed_name && c.running) {
-            return Err("Managed container not reported running by inspect_remote_managed_containers".into());
+        if !managed_list
+            .iter()
+            .any(|c| c.name == managed_name && c.running)
+        {
+            return Err(
+                "Managed container not reported running by inspect_remote_managed_containers"
+                    .into(),
+            );
         }
         if managed_list.iter().any(|c| c.name == unmanaged_name) {
             return Err("Unmanaged container leaked into managed list".into());
@@ -1370,16 +1408,25 @@ HTTPServer(('0.0.0.0', 8000), H).serve_forever()"#;
 
         match stop_remote_managed_container(target, unmanaged_name).await {
             Err(e) if e.to_string().contains("Refusing") => {}
-            other => return Err(format!("Expected refusal stopping unmanaged container, got {other:?}")),
+            other => {
+                return Err(format!(
+                    "Expected refusal stopping unmanaged container, got {other:?}"
+                ))
+            }
         }
         match remove_remote_managed_container(target, unmanaged_name).await {
             Err(e) if e.to_string().contains("Refusing") => {}
-            other => return Err(format!("Expected refusal removing unmanaged container, got {other:?}")),
+            other => {
+                return Err(format!(
+                    "Expected refusal removing unmanaged container, got {other:?}"
+                ))
+            }
         }
 
-        let mut tunnel = open_ssh_tunnel(target, local_port, remote_port, &CancellationToken::never())
-            .await
-            .map_err(|e| e.to_string())?;
+        let mut tunnel =
+            open_ssh_tunnel(target, local_port, remote_port, &CancellationToken::never())
+                .await
+                .map_err(|e| e.to_string())?;
 
         let client = build_no_proxy_client(std::time::Duration::from_secs(5));
         let mut models_ok = false;

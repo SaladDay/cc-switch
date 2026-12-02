@@ -79,23 +79,25 @@ pub fn build_local_provider_payload(
         .map_err(|e| AppError::InvalidInput(e.to_string()))?;
     let served = ServedName::parse(&service.served_name)
         .map_err(|e| AppError::InvalidInput(e.to_string()))?;
-    let source_id = SourceId::parse(&service.source_id)
-        .map_err(|e| AppError::InvalidInput(e.to_string()))?;
+    let source_id =
+        SourceId::parse(&service.source_id).map_err(|e| AppError::InvalidInput(e.to_string()))?;
 
     let base_root = endpoint.to_url_string();
     let openai_v1 = format!("{base_root}/v1");
     let model = served.as_str();
 
-    let mut meta = ProviderMeta::default();
-    meta.local_source = Some(LocalSourceMeta {
-        source_id: source_id.as_str().to_string(),
-        device_id: Some(service.device_id.clone()),
-        engine: Some(service.engine.as_str().to_string()),
-        served_name: model.to_string(),
-        effective_context: Some(effective_ctx.get()),
-        model_id: service.model_id.clone(),
-        endpoint_url: Some(base_root.clone()),
-    });
+    let mut meta = ProviderMeta {
+        local_source: Some(LocalSourceMeta {
+            source_id: source_id.as_str().to_string(),
+            device_id: Some(service.device_id.clone()),
+            engine: Some(service.engine.as_str().to_string()),
+            served_name: model.to_string(),
+            effective_context: Some(effective_ctx.get()),
+            model_id: service.model_id.clone(),
+            endpoint_url: Some(base_root.clone()),
+        }),
+        ..Default::default()
+    };
 
     let settings_config = match app {
         AppType::Claude => {
@@ -203,8 +205,7 @@ fn upsert_and_activate_app(
 ) -> Result<ActiveBindingDto, AppError> {
     let app = bindable.to_app_type();
     let is_additive = require_bind_capability(&app)?;
-    let (settings_config, local_meta) =
-        build_local_provider_payload(&app, service, effective_ctx)?;
+    let (settings_config, local_meta) = build_local_provider_payload(&app, service, effective_ctx)?;
     let app_str = bindable.as_str();
     let display_name = format!("{} (Local)", service.display_name);
 
@@ -232,11 +233,12 @@ fn upsert_and_activate_app(
         orig_id
     } else {
         let mut candidate_id = deterministic_local_provider_id(&service.source_id);
-        if state.db.get_provider_by_id(&candidate_id, app_str)?.is_some() {
-            candidate_id = format!(
-                "local-{}",
-                &uuid::Uuid::new_v4().simple().to_string()[..12]
-            );
+        if state
+            .db
+            .get_provider_by_id(&candidate_id, app_str)?
+            .is_some()
+        {
+            candidate_id = format!("local-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         }
         let mut provider = Provider::with_id(
             candidate_id.clone(),
@@ -278,9 +280,8 @@ pub fn apply_bindings_for_service(
         }
     }
 
-    let effective_ctx =
-        ContextTokens::new(service.effective_context.max(ContextTokens::K64.get()))
-            .unwrap_or(ContextTokens::K64);
+    let effective_ctx = ContextTokens::new(service.effective_context.max(ContextTokens::K64.get()))
+        .unwrap_or(ContextTokens::K64);
 
     let existing_bindings: Vec<_> = state
         .db

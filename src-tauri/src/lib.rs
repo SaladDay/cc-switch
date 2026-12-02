@@ -30,10 +30,10 @@ mod jsonc_document;
 mod kimi_config;
 mod kimi_session;
 mod lightweight;
-mod local_models;
 #[cfg(target_os = "linux")]
 mod linux_fix;
 pub mod live;
+mod local_models;
 mod mcode_config;
 mod mcp;
 pub mod mode;
@@ -1964,7 +1964,6 @@ pub fn run() {
             commands::local_models_remove_ssh_device,
             commands::local_models_start_deploy,
             commands::local_models_cancel_deploy,
-            commands::local_models_upgrade_context,
             commands::local_models_start_service,
             commands::local_models_stop_service,
             commands::local_models_remove_service,

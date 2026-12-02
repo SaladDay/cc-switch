@@ -213,12 +213,9 @@ impl ServedName {
             return Err(DomainError::InvalidServedName(raw.to_string()));
         }
         let mut chars = s.chars();
-        let first_ok = chars
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric());
-        let rest_ok = chars.all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-')
-        });
+        let first_ok = chars.next().is_some_and(|c| c.is_ascii_alphanumeric());
+        let rest_ok =
+            chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-'));
         if !first_ok || !rest_ok {
             return Err(DomainError::InvalidServedName(raw.to_string()));
         }
@@ -260,8 +257,8 @@ impl SourceId {
         let first_ok = chars
             .next()
             .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
-        let rest_ok = chars
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'));
+        let rest_ok =
+            chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'));
         if !first_ok || !rest_ok {
             return Err(DomainError::InvalidSourceId(raw.to_string()));
         }
@@ -445,7 +442,11 @@ impl KvArch {
             Self::Gqa { n_kv_heads, .. }
             | Self::SlidingHybrid { n_kv_heads, .. }
             | Self::LinearHybrid { n_kv_heads, .. } => {
-                let heads = if n_kv_heads == 0 { 1 } else { n_kv_heads as u64 };
+                let heads = if n_kv_heads == 0 {
+                    1
+                } else {
+                    n_kv_heads as u64
+                };
                 tp_u64.div_ceil(heads)
             }
         }
@@ -474,7 +475,11 @@ impl KvArch {
             .saturating_mul(kv.scale_bps())
             .div_ceil(10_000)
             .saturating_mul(self.kv_replication_factor(tp));
-        let conc = if concurrency == 0 { 1 } else { concurrency as u64 };
+        let conc = if concurrency == 0 {
+            1
+        } else {
+            concurrency as u64
+        };
         self.fixed_state_bytes()
             .saturating_add(scaled)
             .saturating_mul(conc)
@@ -492,70 +497,75 @@ pub struct VramEstimate {
     pub fits_within_85pct_budget: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct VramBudgetParams {
+    pub weight_bytes: u64,
+    pub kv_arch: KvArch,
+    pub kv: KvDtype,
+    pub tp: NonZeroU8,
+    pub runtime_class: EngineRuntimeClass,
+    pub budget_bytes: u64,
+}
+
 pub fn estimate_vram(
-    weight_bytes: u64,
-    kv_arch: KvArch,
+    params: &VramBudgetParams,
     ctx: ContextTokens,
-    kv: KvDtype,
-    tp: NonZeroU8,
-    runtime_class: EngineRuntimeClass,
     concurrency: u32,
-    budget_bytes: u64,
 ) -> VramEstimate {
-    let kv_bytes = kv_arch.kv_bytes_for_cluster(ctx.get(), kv, tp, concurrency);
-    let overhead_bytes = estimate_overhead_bytes(runtime_class, tp, kv_bytes);
-    let total_bytes = weight_bytes
+    let kv_bytes =
+        params
+            .kv_arch
+            .kv_bytes_for_cluster(ctx.get(), params.kv, params.tp, concurrency);
+    let overhead_bytes = estimate_overhead_bytes(params.runtime_class, params.tp, kv_bytes);
+    let total_bytes = params
+        .weight_bytes
         .saturating_add(kv_bytes)
         .saturating_add(overhead_bytes);
-    let utilization_pct = if budget_bytes == 0 {
+    let utilization_pct = if params.budget_bytes == 0 {
         100.0
     } else {
-        (total_bytes as f64 / budget_bytes as f64) * 100.0
+        (total_bytes as f64 / params.budget_bytes as f64) * 100.0
     };
     let fits_within_85pct_budget =
-        u128::from(total_bytes) * 100 <= u128::from(budget_bytes) * 85;
+        u128::from(total_bytes) * 100 <= u128::from(params.budget_bytes) * 85;
     VramEstimate {
-        weight_bytes,
+        weight_bytes: params.weight_bytes,
         kv_bytes,
         overhead_bytes,
         total_bytes,
-        budget_bytes,
+        budget_bytes: params.budget_bytes,
         utilization_pct,
         fits_within_85pct_budget,
     }
 }
 
 pub fn compute_safe_auto_context(
-    weight_bytes: u64,
-    kv_arch: KvArch,
-    kv: KvDtype,
-    tp: NonZeroU8,
-    runtime_class: EngineRuntimeClass,
-    budget_bytes: u64,
+    params: &VramBudgetParams,
     model_max_tokens: u32,
     auto_cap_tokens: u32,
 ) -> Option<ContextTokens> {
-    let safe_budget = budget_bytes.saturating_mul(85) / 100;
-    let fixed_overhead = estimate_overhead_bytes(runtime_class, tp, 0);
-    let reserved = weight_bytes
+    let safe_budget = params.budget_bytes.saturating_mul(85) / 100;
+    let fixed_overhead = estimate_overhead_bytes(params.runtime_class, params.tp, 0);
+    let reserved = params
+        .weight_bytes
         .saturating_add(fixed_overhead)
-        .saturating_add(kv_arch.fixed_state_bytes());
+        .saturating_add(params.kv_arch.fixed_state_bytes());
     let avail_gross = safe_budget.checked_sub(reserved)?;
     if avail_gross == 0 {
         return None;
     }
 
-    let linear_overhead_bps = match runtime_class {
+    let linear_overhead_bps = match params.runtime_class {
         EngineRuntimeClass::AppleMetalOrGguf => 10_100_u64,
         EngineRuntimeClass::CudaPaged => 10_150_u64,
     };
     let avail = avail_gross.saturating_mul(10_000) / linear_overhead_bps;
 
-    let scale = kv.scale_bps();
-    let rep = kv_arch.kv_replication_factor(tp);
-    let g_fp16 = kv_arch.global_bytes_per_tok_fp16();
-    let l_fp16 = kv_arch.local_bytes_per_tok_fp16();
-    let w = u64::from(kv_arch.sliding_window_tokens());
+    let scale = params.kv.scale_bps();
+    let rep = params.kv_arch.kv_replication_factor(params.tp);
+    let g_fp16 = params.kv_arch.global_bytes_per_tok_fp16();
+    let l_fp16 = params.kv_arch.local_bytes_per_tok_fp16();
+    let w = u64::from(params.kv_arch.sliding_window_tokens());
 
     let scale_divisor = scale.saturating_mul(rep).max(1);
     let avail_fp16_equiv = ((u128::from(avail) * 10_000) / u128::from(scale_divisor)) as u64;
@@ -565,15 +575,14 @@ pub fn compute_safe_auto_context(
         let at_w = w.saturating_mul(rate_both);
         if avail_fp16_equiv <= at_w {
             avail_fp16_equiv / rate_both
-        } else if g_fp16 > 0 {
-            avail_fp16_equiv.saturating_sub(w.saturating_mul(l_fp16)) / g_fp16
         } else {
-            max_u64
+            avail_fp16_equiv
+                .saturating_sub(w.saturating_mul(l_fp16))
+                .checked_div(g_fp16)
+                .unwrap_or(max_u64)
         }
-    } else if g_fp16 > 0 {
-        avail_fp16_equiv / g_fp16
     } else {
-        max_u64
+        avail_fp16_equiv.checked_div(g_fp16).unwrap_or(max_u64)
     };
 
     let cap = l_mem.min(max_u64);
@@ -588,20 +597,25 @@ pub fn compute_safe_auto_context(
     best
 }
 
-pub fn compute_pareto_frontier_ids<T>(points: &[(String, f64, f64, T)]) -> std::collections::HashSet<String> {
+pub fn compute_pareto_frontier_ids<T>(
+    points: &[(String, f64, f64, T)],
+) -> std::collections::HashSet<String> {
     let mut frontier = std::collections::HashSet::new();
     for (idx, (id_a, speed_a, score_a, _)) in points.iter().enumerate() {
         if !speed_a.is_finite() || !score_a.is_finite() || *speed_a <= 0.0 || *score_a <= 0.0 {
             continue;
         }
-        let dominated = points.iter().enumerate().any(|(jdx, (_, speed_b, score_b, _))| {
-            if idx == jdx {
-                return false;
-            }
-            *speed_b >= *speed_a
-                && *score_b >= *score_a
-                && (*speed_b > *speed_a || *score_b > *score_a)
-        });
+        let dominated = points
+            .iter()
+            .enumerate()
+            .any(|(jdx, (_, speed_b, score_b, _))| {
+                if idx == jdx {
+                    return false;
+                }
+                *speed_b >= *speed_a
+                    && *score_b >= *score_a
+                    && (*speed_b > *speed_a || *score_b > *score_a)
+            });
         if !dominated {
             frontier.insert(id_a.clone());
         }

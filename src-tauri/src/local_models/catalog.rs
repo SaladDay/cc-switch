@@ -19,18 +19,13 @@ pub static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
         .unwrap_or_else(|e| panic!("failed to parse embedded local_models_catalog.v1.json: {e}"))
 });
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CatalogStatus {
+    #[default]
     Active,
     #[serde(other)]
     Inactive,
-}
-
-impl Default for CatalogStatus {
-    fn default() -> Self {
-        Self::Active
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -304,10 +299,7 @@ const fn engine_compatible_with_device(engine: LocalEngine, vendor: HardwareVend
     match vendor {
         HardwareVendor::Apple => matches!(
             engine,
-            LocalEngine::Mlx
-                | LocalEngine::Ollama
-                | LocalEngine::LlamaCpp
-                | LocalEngine::LmStudio
+            LocalEngine::Mlx | LocalEngine::Ollama | LocalEngine::LlamaCpp | LocalEngine::LmStudio
         ),
         HardwareVendor::Nvidia => matches!(
             engine,
@@ -342,9 +334,7 @@ fn estimate_decode_tok_s(
 ) -> f64 {
     if let Some(sku_id) = &device.matched_sku_id {
         if let Some(bench) = CATALOG.benchmarks.iter().find(|b| {
-            b.model_id == model.model_id
-                && &b.sku_id == sku_id
-                && b.recipe_id == recipe.recipe_id
+            b.model_id == model.model_id && &b.sku_id == sku_id && b.recipe_id == recipe.recipe_id
         }) {
             return (bench.median_decode_tok_s * 10.0).round() / 10.0;
         }
@@ -472,32 +462,25 @@ pub fn discover_models_for_device(
                     .first()
                     .map(|s| KvDtype::from_str_loose(s))
                     .unwrap_or(KvDtype::Q8);
-                let weight_bytes =
-                    (recipe.artifact.weight_gb * (GIB_BYTES as f64)).round() as u64;
+                let weight_bytes = (recipe.artifact.weight_gb * (GIB_BYTES as f64)).round() as u64;
                 let rc = runtime_class_for(recipe.engine, device.vendor);
-                let safe_ctx = compute_safe_auto_context(
+                let vram_params = super::domain::VramBudgetParams {
                     weight_bytes,
                     kv_arch,
-                    kv_dtype,
+                    kv: kv_dtype,
                     tp,
-                    rc,
+                    runtime_class: rc,
                     budget_bytes,
+                };
+                let safe_ctx = compute_safe_auto_context(
+                    &vram_params,
                     max_ctx,
                     recipe
                         .context_policy
                         .default_auto_cap_tokens
                         .max(ContextTokens::K64.get()),
                 );
-                let est = estimate_vram(
-                    weight_bytes,
-                    kv_arch,
-                    ContextTokens::K64,
-                    kv_dtype,
-                    tp,
-                    rc,
-                    1,
-                    budget_bytes,
-                );
+                let est = estimate_vram(&vram_params, ContextTokens::K64, 1);
                 let fit_status = if safe_ctx.is_some() {
                     if est.utilization_pct <= 78.0 {
                         FitStatus::Fit
@@ -524,7 +507,9 @@ pub fn discover_models_for_device(
                     engine_installed,
                     recommended: false,
                     fit_status,
-                    safe_context_tokens: safe_ctx.map(|c| c.get()).unwrap_or(ContextTokens::K64.get()),
+                    safe_context_tokens: safe_ctx
+                        .map(|c| c.get())
+                        .unwrap_or(ContextTokens::K64.get()),
                     est_decode_tok_s: speed,
                     kv_dtype: kv_dtype.as_str().to_string(),
                 }
@@ -536,9 +521,7 @@ pub fn discover_models_for_device(
                 .sort_rank()
                 .cmp(&b.fit_status.sort_rank())
                 .then_with(|| b.engine_installed.cmp(&a.engine_installed))
-                .then_with(|| {
-                    engine_priority_rank(a.engine).cmp(&engine_priority_rank(b.engine))
-                })
+                .then_with(|| engine_priority_rank(a.engine).cmp(&engine_priority_rank(b.engine)))
                 .then_with(|| {
                     b.est_decode_tok_s
                         .partial_cmp(&a.est_decode_tok_s)
@@ -548,10 +531,9 @@ pub fn discover_models_for_device(
 
         let sku_rec = sku_rec_map.get(model.model_id.as_str()).copied();
         if let Some(rec) = sku_rec {
-            if let Some(idx) = options
-                .iter()
-                .position(|o| o.recipe_id == rec.recommended_recipe_id && o.fit_status != FitStatus::NoFit)
-            {
+            if let Some(idx) = options.iter().position(|o| {
+                o.recipe_id == rec.recommended_recipe_id && o.fit_status != FitStatus::NoFit
+            }) {
                 let chosen = options.remove(idx);
                 options.insert(0, chosen);
             }

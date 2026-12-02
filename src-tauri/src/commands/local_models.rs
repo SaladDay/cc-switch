@@ -2,7 +2,7 @@ use tauri::{AppHandle, State};
 
 use crate::local_models::types::{
     BindToolsRequest, BindToolsResult, DeployRequest, DeployStartResponse, DeviceNodeDto,
-    LocalModelsOverview, RemoveServiceRequest, SshScanRequest, SshScanResult, UpgradeContextResult,
+    LocalModelsOverview, RemoveServiceRequest, SshScanRequest, SshScanResult,
 };
 use crate::store::AppState;
 
@@ -86,18 +86,6 @@ pub async fn local_models_cancel_deploy(
     state
         .local_models
         .cancel_deploy(&job_id)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn local_models_upgrade_context(
-    state: State<'_, AppState>,
-    source_id: String,
-) -> Result<UpgradeContextResult, String> {
-    state
-        .local_models
-        .upgrade_context(state.inner(), &source_id)
         .await
         .map_err(|e| e.to_string())
 }

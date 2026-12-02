@@ -60,7 +60,7 @@ use crate::store::AppState;
 use backend::{InProcessLocalBackend, LocalModelHostBackend};
 use types::{
     BindToolsRequest, BindToolsResult, DeployRequest, DeployStartResponse, DeviceNodeDto,
-    LocalModelsOverview, RemoveServiceRequest, SshScanRequest, SshScanResult, UpgradeContextResult,
+    LocalModelsOverview, RemoveServiceRequest, SshScanRequest, SshScanResult,
 };
 
 pub struct LocalModelsService {
@@ -111,14 +111,6 @@ impl LocalModelsService {
 
     pub async fn cancel_deploy(&self, job_id: &str) -> Result<bool, AppError> {
         self.backend.cancel_deploy(job_id).await
-    }
-
-    pub async fn upgrade_context(
-        &self,
-        state: &AppState,
-        source_id: &str,
-    ) -> Result<UpgradeContextResult, AppError> {
-        self.backend.upgrade_context(state, source_id).await
     }
 
     pub async fn start_service(&self, source_id: &str) -> Result<(), AppError> {

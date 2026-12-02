@@ -50,11 +50,7 @@
         "toolCall": true,
         "reasoning": true
       },
-      "tags": [
-        "mla",
-        "flagship",
-        "moe"
-      ],
+      "tags": ["mla", "flagship", "moe"],
       "status": "active"
     },
     "deepseek-r1-70b": {
@@ -96,10 +92,7 @@
         "toolCall": true,
         "reasoning": true
       },
-      "tags": [
-        "reasoning",
-        "workstation"
-      ],
+      "tags": ["reasoning", "workstation"],
       "status": "active"
     },
     "devstral-small-24b": {
@@ -141,10 +134,7 @@
         "toolCall": true,
         "reasoning": false
       },
-      "tags": [
-        "agentic",
-        "coding"
-      ],
+      "tags": ["agentic", "coding"],
       "status": "active"
     },
     "gemma-3-12b": {
@@ -186,10 +176,7 @@
         "toolCall": true,
         "reasoning": false
       },
-      "tags": [
-        "sliding_hybrid",
-        "balanced"
-      ],
+      "tags": ["sliding_hybrid", "balanced"],
       "status": "active"
     },
     "glm-4-32b-coder": {
@@ -231,10 +218,7 @@
         "toolCall": true,
         "reasoning": false
       },
-      "tags": [
-        "coding",
-        "low-kv"
-      ],
+      "tags": ["coding", "low-kv"],
       "status": "active"
     },
     "llama-3-1-8b": {
@@ -276,10 +260,7 @@
         "toolCall": true,
         "reasoning": false
       },
-      "tags": [
-        "general",
-        "laptop"
-      ],
+      "tags": ["general", "laptop"],
       "status": "active"
     },
     "llama-4-scout-17b-16e": {
@@ -321,12 +302,7 @@
         "toolCall": true,
         "reasoning": false
       },
-      "tags": [
-        "sliding_hybrid",
-        "moe",
-        "10m-context",
-        "1m-context"
-      ],
+      "tags": ["sliding_hybrid", "moe", "10m-context", "1m-context"],
       "status": "active"
     },
     "qwen25-coder-32b": {
@@ -368,10 +344,7 @@
         "toolCall": true,
         "reasoning": false
       },
-      "tags": [
-        "coder",
-        "dense"
-      ],
+      "tags": ["coder", "dense"],
       "status": "active"
     },
     "qwen25-coder-7b": {
@@ -413,10 +386,7 @@
         "toolCall": true,
         "reasoning": false
       },
-      "tags": [
-        "coder",
-        "laptop"
-      ],
+      "tags": ["coder", "laptop"],
       "status": "active"
     },
     "qwen3-14b": {
@@ -458,10 +428,7 @@
         "toolCall": true,
         "reasoning": true
       },
-      "tags": [
-        "coding",
-        "reasoning"
-      ],
+      "tags": ["coding", "reasoning"],
       "status": "active"
     },
     "qwen3-235b-a22b": {
@@ -508,11 +475,7 @@
         "toolCall": true,
         "reasoning": true
       },
-      "tags": [
-        "flagship",
-        "moe",
-        "1m-context"
-      ],
+      "tags": ["flagship", "moe", "1m-context"],
       "status": "active"
     },
     "qwen3-4b": {
@@ -554,10 +517,7 @@
         "toolCall": true,
         "reasoning": true
       },
-      "tags": [
-        "lightweight",
-        "laptop"
-      ],
+      "tags": ["lightweight", "laptop"],
       "status": "active"
     },
     "qwen3-5-35b-a3b": {
@@ -605,11 +565,7 @@
         "toolCall": true,
         "reasoning": true
       },
-      "tags": [
-        "linear_hybrid",
-        "deltanet",
-        "1m-context"
-      ]
+      "tags": ["linear_hybrid", "deltanet", "1m-context"]
     },
     "qwen3-8b": {
       "schemaVersion": "ccs-registry.model/v1",
@@ -650,11 +606,7 @@
         "toolCall": true,
         "reasoning": true
       },
-      "tags": [
-        "balanced",
-        "laptop",
-        "recommended"
-      ],
+      "tags": ["balanced", "laptop", "recommended"],
       "status": "active"
     },
     "qwen3-coder-30b-a3b": {
@@ -701,12 +653,7 @@
         "toolCall": true,
         "reasoning": false
       },
-      "tags": [
-        "moe",
-        "coder",
-        "1m-context",
-        "recommended"
-      ],
+      "tags": ["moe", "coder", "1m-context", "recommended"],
       "status": "active"
     }
   },
@@ -725,33 +672,12 @@
       "memoryBandwidthGbps": 800,
       "rooflineMargin": 1.08,
       "tdpWatts": 100,
-      "supportedEngines": [
-        "mlx",
-        "llama_cpp",
-        "ollama",
-        "lm_studio"
-      ],
+      "supportedEngines": ["mlx", "llama_cpp", "ollama", "lm_studio"],
       "supportedKvDtypesByEngine": {
-        "mlx": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "llama_cpp": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "ollama": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "lm_studio": [
-          "fp16",
-          "q8",
-          "q4"
-        ]
+        "mlx": ["fp16", "q8", "q4"],
+        "llama_cpp": ["fp16", "q8", "q4"],
+        "ollama": ["fp16", "q8", "q4"],
+        "lm_studio": ["fp16", "q8", "q4"]
       },
       "pricing": {
         "msrpUsd": 5500,
@@ -773,33 +699,12 @@
       "memoryBandwidthGbps": 150,
       "rooflineMargin": 1.08,
       "tdpWatts": 35,
-      "supportedEngines": [
-        "mlx",
-        "llama_cpp",
-        "ollama",
-        "lm_studio"
-      ],
+      "supportedEngines": ["mlx", "llama_cpp", "ollama", "lm_studio"],
       "supportedKvDtypesByEngine": {
-        "mlx": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "llama_cpp": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "ollama": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "lm_studio": [
-          "fp16",
-          "q8",
-          "q4"
-        ]
+        "mlx": ["fp16", "q8", "q4"],
+        "llama_cpp": ["fp16", "q8", "q4"],
+        "ollama": ["fp16", "q8", "q4"],
+        "lm_studio": ["fp16", "q8", "q4"]
       },
       "pricing": {
         "msrpUsd": 1999,
@@ -821,31 +726,12 @@
       "memoryBandwidthGbps": 2039,
       "rooflineMargin": 1.08,
       "tdpWatts": 300,
-      "supportedEngines": [
-        "sglang",
-        "vllm",
-        "llama_cpp",
-        "ollama"
-      ],
+      "supportedEngines": ["sglang", "vllm", "llama_cpp", "ollama"],
       "supportedKvDtypesByEngine": {
-        "sglang": [
-          "fp16",
-          "bf16"
-        ],
-        "vllm": [
-          "fp16",
-          "bf16"
-        ],
-        "llama_cpp": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "ollama": [
-          "fp16",
-          "q8",
-          "q4"
-        ]
+        "sglang": ["fp16", "bf16"],
+        "vllm": ["fp16", "bf16"],
+        "llama_cpp": ["fp16", "q8", "q4"],
+        "ollama": ["fp16", "q8", "q4"]
       },
       "pricing": {
         "msrpUsd": 15000,
@@ -867,31 +753,12 @@
       "memoryBandwidthGbps": 936,
       "rooflineMargin": 1.08,
       "tdpWatts": 350,
-      "supportedEngines": [
-        "llama_cpp",
-        "vllm",
-        "sglang",
-        "ollama"
-      ],
+      "supportedEngines": ["llama_cpp", "vllm", "sglang", "ollama"],
       "supportedKvDtypesByEngine": {
-        "llama_cpp": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "ollama": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "vllm": [
-          "fp16",
-          "bf16"
-        ],
-        "sglang": [
-          "fp16",
-          "bf16"
-        ]
+        "llama_cpp": ["fp16", "q8", "q4"],
+        "ollama": ["fp16", "q8", "q4"],
+        "vllm": ["fp16", "bf16"],
+        "sglang": ["fp16", "bf16"]
       },
       "pricing": {
         "msrpUsd": 1499,
@@ -913,33 +780,12 @@
       "memoryBandwidthGbps": 1008,
       "rooflineMargin": 1.08,
       "tdpWatts": 350,
-      "supportedEngines": [
-        "vllm",
-        "sglang",
-        "llama_cpp",
-        "ollama"
-      ],
+      "supportedEngines": ["vllm", "sglang", "llama_cpp", "ollama"],
       "supportedKvDtypesByEngine": {
-        "vllm": [
-          "fp16",
-          "bf16",
-          "fp8"
-        ],
-        "sglang": [
-          "fp16",
-          "bf16",
-          "fp8"
-        ],
-        "llama_cpp": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "ollama": [
-          "fp16",
-          "q8",
-          "q4"
-        ]
+        "vllm": ["fp16", "bf16", "fp8"],
+        "sglang": ["fp16", "bf16", "fp8"],
+        "llama_cpp": ["fp16", "q8", "q4"],
+        "ollama": ["fp16", "q8", "q4"]
       },
       "pricing": {
         "msrpUsd": 1699,
@@ -961,33 +807,12 @@
       "memoryBandwidthGbps": 1792,
       "rooflineMargin": 1.08,
       "tdpWatts": 450,
-      "supportedEngines": [
-        "vllm",
-        "sglang",
-        "llama_cpp",
-        "ollama"
-      ],
+      "supportedEngines": ["vllm", "sglang", "llama_cpp", "ollama"],
       "supportedKvDtypesByEngine": {
-        "vllm": [
-          "fp16",
-          "bf16",
-          "fp8"
-        ],
-        "sglang": [
-          "fp16",
-          "bf16",
-          "fp8"
-        ],
-        "llama_cpp": [
-          "fp16",
-          "q8",
-          "q4"
-        ],
-        "ollama": [
-          "fp16",
-          "q8",
-          "q4"
-        ]
+        "vllm": ["fp16", "bf16", "fp8"],
+        "sglang": ["fp16", "bf16", "fp8"],
+        "llama_cpp": ["fp16", "q8", "q4"],
+        "ollama": ["fp16", "q8", "q4"]
       },
       "pricing": {
         "msrpUsd": 2399,
@@ -1017,23 +842,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 163840,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "deepseekv3",
         "reasoningParser": "deepseek-r1",
         "extraArgs": [],
-        "supportedTpDegrees": [
-          8
-        ]
+        "supportedTpDegrees": [8]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -1057,22 +874,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "llama3_json",
         "reasoningParser": "deepseek_r1",
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1096,24 +906,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "llama3",
         "reasoningParser": "deepseek-r1",
         "extraArgs": [],
-        "supportedTpDegrees": [
-          2,
-          4
-        ]
+        "supportedTpDegrees": [2, 4]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -1137,22 +938,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "mistral",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1176,25 +970,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "mistral",
         "reasoningParser": null,
-        "extraArgs": [
-          "--enable-auto-tool-choice"
-        ],
-        "supportedTpDegrees": [
-          1,
-          2
-        ]
+        "extraArgs": ["--enable-auto-tool-choice"],
+        "supportedTpDegrees": [1, 2]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1218,22 +1002,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "gemma",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1257,25 +1034,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "gemma",
         "reasoningParser": null,
-        "extraArgs": [
-          "--enable-prefix-caching"
-        ],
-        "supportedTpDegrees": [
-          1,
-          2
-        ]
+        "extraArgs": ["--enable-prefix-caching"],
+        "supportedTpDegrees": [1, 2]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1299,22 +1066,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "glm4",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1338,24 +1098,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "glm4",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1,
-          2,
-          4
-        ]
+        "supportedTpDegrees": [1, 2, 4]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1379,22 +1130,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "llama3_json",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1418,22 +1162,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 1048576,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "llama4_pythonic",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1457,26 +1194,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 1048576,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "llama4_pythonic",
         "reasoningParser": null,
-        "extraArgs": [
-          "--enable-prefix-caching"
-        ],
-        "supportedTpDegrees": [
-          2,
-          4
-        ]
+        "extraArgs": ["--enable-prefix-caching"],
+        "supportedTpDegrees": [2, 4]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -1500,24 +1226,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen25",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          2,
-          4
-        ]
+        "supportedTpDegrees": [2, 4]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -1541,25 +1258,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "hermes",
         "reasoningParser": null,
-        "extraArgs": [
-          "--enable-prefix-caching"
-        ],
-        "supportedTpDegrees": [
-          1,
-          2
-        ]
+        "extraArgs": ["--enable-prefix-caching"],
+        "supportedTpDegrees": [1, 2]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1583,22 +1290,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "hermes",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1622,23 +1322,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "ollama_native",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -1662,23 +1354,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen3",
         "reasoningParser": "qwen3",
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -1702,26 +1386,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen25",
         "reasoningParser": "qwen3",
-        "extraArgs": [
-          "--enable-metrics"
-        ],
-        "supportedTpDegrees": [
-          1,
-          2
-        ]
+        "extraArgs": ["--enable-metrics"],
+        "supportedTpDegrees": [1, 2]
       },
-      "verifiedProtocols": [
-        "anthropic_messages",
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["anthropic_messages", "openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1745,22 +1418,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 262144,
         "allowExtendedContext": true,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen3",
         "reasoningParser": "qwen3",
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1784,24 +1450,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 262144,
         "allowExtendedContext": true,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen25",
         "reasoningParser": "qwen3",
         "extraArgs": [],
-        "supportedTpDegrees": [
-          4,
-          8
-        ]
+        "supportedTpDegrees": [4, 8]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -1825,23 +1482,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen3",
         "reasoningParser": "qwen3",
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -1865,23 +1514,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 1048576,
         "allowExtendedContext": true,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen3_coder",
         "reasoningParser": "qwen3",
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -1905,27 +1546,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 1048576,
         "allowExtendedContext": true,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen3_coder",
         "reasoningParser": "qwen3",
-        "extraArgs": [
-          "--enable-metrics"
-        ],
-        "supportedTpDegrees": [
-          1,
-          2,
-          4
-        ]
+        "extraArgs": ["--enable-metrics"],
+        "supportedTpDegrees": [1, 2, 4]
       },
-      "verifiedProtocols": [
-        "anthropic_messages",
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["anthropic_messages", "openai_chat"],
       "tier": "curated",
       "status": "active"
     },
@@ -1949,23 +1578,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen3",
         "reasoningParser": "qwen3",
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -1989,27 +1610,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 131072,
         "allowExtendedContext": false,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "hermes",
         "reasoningParser": "qwen3",
-        "extraArgs": [
-          "--enable-prefix-caching",
-          "--enable-auto-tool-choice"
-        ],
-        "supportedTpDegrees": [
-          1,
-          2
-        ]
+        "extraArgs": ["--enable-prefix-caching", "--enable-auto-tool-choice"],
+        "supportedTpDegrees": [1, 2]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -2036,26 +1645,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 1048576,
         "allowExtendedContext": true,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "jinja",
         "reasoningParser": null,
-        "extraArgs": [
-          "--jinja",
-          "-fa"
-        ],
-        "supportedTpDegrees": [
-          1
-        ]
+        "extraArgs": ["--jinja", "-fa"],
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated"
     },
     "qwen3-coder-30b-a3b/mlx-4bit": {
@@ -2078,23 +1676,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 1048576,
         "allowExtendedContext": true,
-        "preferredKvDtypes": [
-          "q8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["q8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen3_coder",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          1
-        ]
+        "supportedTpDegrees": [1]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     },
@@ -2127,24 +1717,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 1048576,
         "allowExtendedContext": true,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen3_coder",
         "reasoningParser": null,
         "extraArgs": [],
-        "supportedTpDegrees": [
-          2,
-          4
-        ]
+        "supportedTpDegrees": [2, 4]
       },
-      "verifiedProtocols": [
-        "anthropic_messages",
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["anthropic_messages", "openai_chat"],
       "tier": "community"
     },
     "qwen3-coder-30b-a3b/sglang-fp8": {
@@ -2169,27 +1750,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 1048576,
         "allowExtendedContext": true,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen3_coder",
         "reasoningParser": null,
-        "extraArgs": [
-          "--enable-metrics"
-        ],
-        "supportedTpDegrees": [
-          1,
-          2,
-          4
-        ]
+        "extraArgs": ["--enable-metrics"],
+        "supportedTpDegrees": [1, 2, 4]
       },
-      "verifiedProtocols": [
-        "anthropic_messages",
-        "openai_chat"
-      ],
+      "verifiedProtocols": ["anthropic_messages", "openai_chat"],
       "tier": "curated"
     },
     "qwen3-coder-30b-a3b/vllm-4bit": {
@@ -2212,28 +1781,15 @@
         "minTokens": 65536,
         "defaultAutoCapTokens": 1048576,
         "allowExtendedContext": true,
-        "preferredKvDtypes": [
-          "fp8",
-          "fp16"
-        ]
+        "preferredKvDtypes": ["fp8", "fp16"]
       },
       "launchTemplate": {
         "toolCallParser": "qwen3_coder",
         "reasoningParser": null,
-        "extraArgs": [
-          "--enable-prefix-caching",
-          "--enable-auto-tool-choice"
-        ],
-        "supportedTpDegrees": [
-          1,
-          2,
-          4
-        ]
+        "extraArgs": ["--enable-prefix-caching", "--enable-auto-tool-choice"],
+        "supportedTpDegrees": [1, 2, 4]
       },
-      "verifiedProtocols": [
-        "openai_chat",
-        "anthropic_messages"
-      ],
+      "verifiedProtocols": ["openai_chat", "anthropic_messages"],
       "tier": "curated",
       "status": "active"
     }

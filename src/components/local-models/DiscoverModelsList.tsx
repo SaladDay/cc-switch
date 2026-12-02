@@ -40,7 +40,8 @@ export function DiscoverModelsList({
         .filter((m) => m.fitStatus !== "noFit")
         .sort(
           (a, b) =>
-            Number(frontierIds.has(b.modelId)) - Number(frontierIds.has(a.modelId)) ||
+            Number(frontierIds.has(b.modelId)) -
+              Number(frontierIds.has(a.modelId)) ||
             b.codingScore - a.codingScore ||
             b.estDecodeTokS - a.estDecodeTokS,
         ),

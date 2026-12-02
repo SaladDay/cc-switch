@@ -135,20 +135,26 @@ export function ParetoChart({
       b: { x1: number; y1: number; x2: number; y2: number },
     ) => !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
 
-    const occupied: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    const occupied: Array<{ x1: number; y1: number; x2: number; y2: number }> =
+      [];
     const placements = new Map<
       string,
       { x: number; y: number; anchor: "start" | "middle" | "end" }
     >();
 
     const ordered = [...geometry.points].sort(
-      (a, b) => Number(b.isPareto) - Number(a.isPareto) || b.codingScore - a.codingScore,
+      (a, b) =>
+        Number(b.isPareto) - Number(a.isPareto) ||
+        b.codingScore - a.codingScore,
     );
 
     for (const pt of ordered) {
       const cx = toX(pt.speedTokS);
       const cy = toY(pt.codingScore);
-      const labelW = Math.max(48, pt.displayName.length * 6.8 + (pt.isSweetSpot ? 34 : 0));
+      const labelW = Math.max(
+        48,
+        pt.displayName.length * 6.8 + (pt.isSweetSpot ? 34 : 0),
+      );
       const labelH = 14;
       const nearRight = cx > SVG_W - PAD.right - 120;
 
@@ -338,12 +344,7 @@ export function ParetoChart({
         role="img"
         aria-label={t("localModels.pareto.ariaLabel")}
       >
-        <text
-          x={PAD.left}
-          y={12}
-          fill="var(--text-3)"
-          fontSize={11}
-        >
+        <text x={PAD.left} y={12} fill="var(--text-3)" fontSize={11}>
           {t("localModels.pareto.yAxis")}
         </text>
 

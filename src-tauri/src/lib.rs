@@ -1437,6 +1437,13 @@ pub fn run() {
                 // 定下各应用的直连 / 代理模式（处理旧版遗留的接管状态），再把代理模式的
                 // 应用接上。要排在通用配置片段的自动提取之后：它读的是直连的 live。
                 crate::mode::controller::startup(&state).await;
+                let state_for_local = state.inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    state_for_local
+                        .local_models
+                        .reconcile_on_startup(state_for_local.clone())
+                        .await;
+                });
                 // #8268 测试版给 agy 装过包装脚本、改过 shell 启动文件，撤掉带标记的部分。
                 if let Err(e) =
                     crate::services::provider::agy_direct::migrate_legacy_launcher(&state.db)
@@ -1969,6 +1976,7 @@ pub fn run() {
             commands::local_models_remove_service,
             commands::local_models_set_keep_alive,
             commands::local_models_bind_tools,
+            commands::local_models_test_service,
         ]);
 
     let app = builder

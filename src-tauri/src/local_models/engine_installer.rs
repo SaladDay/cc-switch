@@ -1,11 +1,12 @@
 use std::fs::OpenOptions;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::config::get_app_config_dir;
 use crate::error::AppError;
@@ -19,6 +20,12 @@ const OLLAMA_TAGS_URL: &str = "http://127.0.0.1:11434/api/tags";
 pub const LLAMA_CPP_RELEASE_TAG: &str = "b12919";
 const DEFAULT_LLAMA_CPP_RELEASE_BASE: &str =
     "https://github.com/ggml-org/llama.cpp/releases/download/b12919";
+const FALLBACK_LLAMA_CPP_MIRRORS: [&str; 2] = [
+    "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12919",
+    "https://ghfast.top/https://github.com/ggml-org/llama.cpp/releases/download/b12919",
+];
+
+static LLAMA_INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveKind {
@@ -41,6 +48,8 @@ struct VerifiedRuntimeManifest {
     asset: String,
     sha256: String,
     exe_rel_path: String,
+    #[serde(default)]
+    variant: Option<String>,
 }
 
 pub fn truncate_tail_utf8(text: &str, max_bytes: usize) -> String {
@@ -102,6 +111,13 @@ pub fn managed_llama_server_path() -> Option<PathBuf> {
     }
     let candidate = base_dir.join(rel);
     candidate.is_file().then_some(candidate)
+}
+
+pub fn managed_llama_variant() -> Option<String> {
+    let manifest_path = managed_llama_cpp_dir().join(".verified.json");
+    let raw = std::fs::read_to_string(manifest_path).ok()?;
+    let manifest: VerifiedRuntimeManifest = serde_json::from_str(&raw).ok()?;
+    manifest.variant
 }
 
 pub fn current_os_family() -> OsFamily {
@@ -201,6 +217,15 @@ pub struct SystemProxyEnv {
     pub all_proxy: Option<String>,
 }
 
+fn format_proxy_url(scheme: &str, host: &str, port: &str) -> String {
+    let formatted_host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    format!("{scheme}://{formatted_host}:{port}")
+}
+
 pub fn parse_macos_scutil_proxy(raw: &str) -> SystemProxyEnv {
     let mut http_enable = false;
     let mut http_host = String::new();
@@ -233,15 +258,14 @@ pub fn parse_macos_scutil_proxy(raw: &str) -> SystemProxyEnv {
     }
 
     let http_proxy = (http_enable && !http_host.is_empty() && !http_port.is_empty())
-        .then(|| format!("http://{http_host}:{http_port}"));
+        .then(|| format_proxy_url("http", &http_host, &http_port));
     let https_proxy = (https_enable && !https_host.is_empty() && !https_port.is_empty())
-        .then(|| format!("http://{https_host}:{https_port}"));
+        .then(|| format_proxy_url("http", &https_host, &https_port));
     let all_proxy = (socks_enable
         && !socks_host.is_empty()
         && !socks_port.is_empty()
-        && http_proxy.is_none()
-        && https_proxy.is_none())
-    .then(|| format!("socks5://{socks_host}:{socks_port}"));
+        && (http_proxy.is_none() || https_proxy.is_none()))
+    .then(|| format_proxy_url("socks5h", &socks_host, &socks_port));
 
     SystemProxyEnv {
         http_proxy,
@@ -257,7 +281,21 @@ fn normalize_proxy_url(raw: &str, default_scheme: &str) -> Option<String> {
         return None;
     }
     if trimmed.contains("://") {
+        if default_scheme == "socks5h" {
+            if let Some(rest) = trimmed.strip_prefix("socks5://") {
+                return Some(format!("socks5h://{rest}"));
+            }
+            if let Some(rest) = trimmed.strip_prefix("socks://") {
+                return Some(format!("socks5h://{rest}"));
+            }
+        }
         Some(trimmed.to_string())
+    } else if !trimmed.starts_with('[') && trimmed.matches(':').count() > 1 {
+        if let Some((host, port)) = trimmed.rsplit_once(':') {
+            Some(format!("{default_scheme}://[{host}]:{port}"))
+        } else {
+            Some(format!("{default_scheme}://{trimmed}"))
+        }
     } else {
         Some(format!("{default_scheme}://{trimmed}"))
     }
@@ -287,14 +325,14 @@ pub fn parse_windows_proxy_server(raw: &str) -> SystemProxyEnv {
         match key.as_str() {
             "http" => env.http_proxy = normalize_proxy_url(target, "http"),
             "https" => env.https_proxy = normalize_proxy_url(target, "http"),
-            "socks" | "socks5" => env.all_proxy = normalize_proxy_url(target, "socks5"),
+            "socks" | "socks5" => env.all_proxy = normalize_proxy_url(target, "socks5h"),
             _ => {}
         }
     }
     if env.https_proxy.is_none() {
         env.https_proxy = env.http_proxy.clone();
     }
-    if env.http_proxy.is_some() || env.https_proxy.is_some() {
+    if env.http_proxy.is_some() && env.https_proxy.is_some() {
         env.all_proxy = None;
     }
     env
@@ -332,11 +370,15 @@ pub fn detect_system_proxy_env() -> SystemProxyEnv {
     }
 }
 
+fn env_var_non_empty(key: &str) -> bool {
+    std::env::var(key)
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty())
+}
+
 pub fn proxy_env_overrides() -> Vec<(&'static str, String)> {
     let sys = detect_system_proxy_env();
-    let has_env = |upper: &str, lower: &str| {
-        std::env::var_os(upper).is_some() || std::env::var_os(lower).is_some()
-    };
+    let has_env = |upper: &str, lower: &str| env_var_non_empty(upper) || env_var_non_empty(lower);
     let mut vars = Vec::new();
     if let Some(url) = sys.http_proxy {
         if !has_env("HTTP_PROXY", "http_proxy") {
@@ -364,8 +406,18 @@ pub fn proxy_env_overrides() -> Vec<(&'static str, String)> {
     vars
 }
 
-pub fn build_external_http_client(timeout: Duration) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder().timeout(timeout);
+fn finish_external_http_client(mut builder: reqwest::ClientBuilder) -> reqwest::Client {
+    let no_proxy = reqwest::NoProxy::from_string("127.0.0.1,localhost,::1");
+    if let Some(global_url) = crate::proxy::http_client::get_current_proxy_url()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty())
+    {
+        if let Ok(p) = reqwest::Proxy::all(&global_url) {
+            builder = builder.proxy(p.no_proxy(no_proxy));
+        }
+        return builder.build().unwrap_or_else(|_| reqwest::Client::new());
+    }
+
     let env_has_proxy = [
         "HTTPS_PROXY",
         "https_proxy",
@@ -375,11 +427,10 @@ pub fn build_external_http_client(timeout: Duration) -> reqwest::Client {
         "all_proxy",
     ]
     .iter()
-    .any(|k| std::env::var_os(k).is_some());
+    .any(|k| env_var_non_empty(k));
 
     if !env_has_proxy {
         let sys = detect_system_proxy_env();
-        let no_proxy = reqwest::NoProxy::from_string("127.0.0.1,localhost,::1");
         if let Some(url) = sys.https_proxy {
             if let Ok(p) = reqwest::Proxy::https(&url) {
                 builder = builder.proxy(p.no_proxy(no_proxy.clone()));
@@ -398,6 +449,22 @@ pub fn build_external_http_client(timeout: Duration) -> reqwest::Client {
     }
 
     builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+pub fn build_streaming_http_client() -> reqwest::Client {
+    finish_external_http_client(
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(30)),
+    )
+}
+
+pub fn build_metadata_http_client() -> reqwest::Client {
+    finish_external_http_client(
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(15)),
+    )
 }
 
 fn candidate_llama_cpp_bases(bases_override: Option<&[String]>) -> Vec<String> {
@@ -419,6 +486,11 @@ fn candidate_llama_cpp_bases(bases_override: Option<&[String]>) -> Vec<String> {
         }
     }
     bases.push(DEFAULT_LLAMA_CPP_RELEASE_BASE.to_string());
+    for mirror in FALLBACK_LLAMA_CPP_MIRRORS {
+        if !bases.iter().any(|b| b == mirror) {
+            bases.push(mirror.to_string());
+        }
+    }
     bases
 }
 
@@ -545,7 +617,49 @@ async fn extract_tar_gz_archive(archive_path: &Path, dest_dir: &Path) -> Result<
     Ok(())
 }
 
-async fn download_and_verify_asset<F>(
+pub(crate) async fn sha256_file_hex_cancellable<F>(
+    path: &Path,
+    expected_size: u64,
+    cancel: &CancellationToken,
+    mut on_progress: F,
+) -> Result<String, AppError>
+where
+    F: FnMut(u64, u64),
+{
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .map_err(|e| AppError::io(path, e))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0_u8; 256 * 1024];
+    let mut hashed = 0_u64;
+    let mut last_emit: Option<std::time::Instant> = None;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(AppError::Message("Deploy cancelled by user".to_string()));
+        }
+        let n = file
+            .read(&mut buf)
+            .await
+            .map_err(|e| AppError::io(path, e))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        hashed = hashed.saturating_add(n as u64);
+        let now = std::time::Instant::now();
+        if last_emit
+            .map(|t| now.duration_since(t) >= Duration::from_millis(250))
+            .unwrap_or(true)
+        {
+            on_progress(hashed, expected_size);
+            last_emit = Some(now);
+        }
+    }
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+async fn download_and_verify_asset_once<F>(
     client: &reqwest::Client,
     url: &str,
     archive_path: &Path,
@@ -556,14 +670,40 @@ async fn download_and_verify_asset<F>(
 where
     F: FnMut(Option<f64>, &str),
 {
+    let offset = tokio::fs::metadata(archive_path)
+        .await
+        .map(|m| if m.is_file() { m.len() } else { 0 })
+        .unwrap_or(0);
+
+    let mut req = client.get(url);
+    if offset > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+    }
+
     let mut resp = tokio::select! {
         _ = cancel.cancelled() => {
             return Err(AppError::Message("Deploy cancelled by user".to_string()));
         }
-        res = client.get(url).send() => {
+        res = req.send() => {
             res.map_err(|e| AppError::Message(format!("Failed downloading '{url}': {e}")))?
         }
     };
+
+    if resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        if offset > 0 {
+            let actual_hex = sha256_file_hex_cancellable(archive_path, offset, cancel, |_, _| {})
+                .await
+                .unwrap_or_default();
+            if actual_hex.eq_ignore_ascii_case(expected_sha256) {
+                return Ok(());
+            }
+            let _ = tokio::fs::remove_file(archive_path).await;
+        }
+        return Err(AppError::Message(format!(
+            "Download returned HTTP 416 for '{url}'"
+        )));
+    }
+
     if !resp.status().is_success() {
         return Err(AppError::Message(format!(
             "Download returned HTTP {} for '{url}'",
@@ -571,25 +711,38 @@ where
         )));
     }
 
-    let total = resp.content_length().unwrap_or(0);
-    let mut file = tokio::fs::File::create(archive_path)
-        .await
-        .map_err(|e| AppError::io(archive_path, e))?;
-    let mut hasher = Sha256::new();
-    let mut downloaded = 0_u64;
+    let is_partial = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let total = if is_partial {
+        resp.content_length()
+            .map(|len| offset.saturating_add(len))
+            .unwrap_or(0)
+    } else {
+        resp.content_length().unwrap_or(0)
+    };
+    let mut file = if is_partial && offset > 0 {
+        tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(archive_path)
+            .await
+            .map_err(|e| AppError::io(archive_path, e))?
+    } else {
+        tokio::fs::File::create(archive_path)
+            .await
+            .map_err(|e| AppError::io(archive_path, e))?
+    };
+    let mut downloaded = if is_partial && offset > 0 { offset } else { 0 };
     let mut last_emit: Option<std::time::Instant> = None;
     let mut last_emitted_bytes: Option<u64> = None;
 
     loop {
         tokio::select! {
             _ = cancel.cancelled() => {
-                let _ = tokio::fs::remove_file(archive_path).await;
                 return Err(AppError::Message("Deploy cancelled by user".to_string()));
             }
             chunk = resp.chunk() => {
                 match chunk {
                     Ok(Some(bytes)) => {
-                        hasher.update(&bytes);
                         file.write_all(&bytes).await.map_err(|e| AppError::io(archive_path, e))?;
                         downloaded = downloaded.saturating_add(bytes.len() as u64);
                         if total > 0 {
@@ -609,7 +762,6 @@ where
                     }
                     Ok(None) => break,
                     Err(e) => {
-                        let _ = tokio::fs::remove_file(archive_path).await;
                         return Err(AppError::Message(format!("Runtime download stream failed: {e}")));
                     }
                 }
@@ -624,15 +776,96 @@ where
         on_progress(Some(pct), "Downloading portable llama-server runtime");
     }
 
-    let actual_hex: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let actual_hex =
+        sha256_file_hex_cancellable(archive_path, downloaded, cancel, |_, _| {}).await?;
     if !actual_hex.eq_ignore_ascii_case(expected_sha256) {
         let _ = tokio::fs::remove_file(archive_path).await;
         return Err(AppError::Message(format!(
             "Checksum mismatch for portable runtime '{url}': expected {expected_sha256}, got {actual_hex}"
+        )));
+    }
+    Ok(())
+}
+
+async fn download_and_verify_asset<F>(
+    client: &reqwest::Client,
+    url: &str,
+    archive_path: &Path,
+    expected_sha256: &str,
+    cancel: &CancellationToken,
+    on_progress: &mut F,
+) -> Result<(), AppError>
+where
+    F: FnMut(Option<f64>, &str),
+{
+    let delays_ms = [500_u64, 1500];
+    let mut last_err = None;
+    for attempt in 0..=delays_ms.len() {
+        match download_and_verify_asset_once(
+            client,
+            url,
+            archive_path,
+            expected_sha256,
+            cancel,
+            on_progress,
+        )
+        .await
+        {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                if cancel.is_cancelled() {
+                    return Err(err);
+                }
+                last_err = Some(err);
+                if attempt < delays_ms.len() {
+                    tokio::select! {
+                        _ = cancel.cancelled() => {
+                            return Err(AppError::Message("Deploy cancelled by user".to_string()));
+                        }
+                        _ = tokio::time::sleep(Duration::from_millis(delays_ms[attempt])) => {}
+                    }
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        AppError::Message(format!("Failed downloading portable runtime '{url}'"))
+    }))
+}
+
+fn smoke_test_llama_server(exe_path: &Path) -> Result<(), AppError> {
+    let mut cmd = std::process::Command::new(exe_path);
+    cmd.arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(parent) = exe_path.parent() {
+        #[cfg(target_os = "linux")]
+        {
+            let existing = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+            let joined = if existing.trim().is_empty() {
+                parent.to_string_lossy().to_string()
+            } else {
+                format!("{}:{existing}", parent.display())
+            };
+            cmd.env("LD_LIBRARY_PATH", joined);
+        }
+        let _ = parent;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| AppError::Message(format!("Failed executing llama-server smoke test: {e}")))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(AppError::Message(format!(
+            "llama-server smoke test failed ({}): {}",
+            out.status,
+            truncate_tail_utf8(stderr.trim(), 300)
         )));
     }
     Ok(())
@@ -652,100 +885,190 @@ where
     if cancel.is_cancelled() {
         return Err(AppError::Message("Deploy cancelled by user".to_string()));
     }
+    let _lock = LLAMA_INSTALL_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
     if bases_override.is_none() {
         if let Some(existing) = managed_llama_server_path() {
             return Ok(existing);
         }
     }
 
-    let asset = select_llama_cpp_asset(os, arch, has_gpu)?;
     let install_dir = managed_llama_cpp_dir();
-    if install_dir.exists() {
-        let _ = tokio::fs::remove_dir_all(&install_dir).await;
+    if let Some(parent) = install_dir.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| AppError::io(parent, e))?;
     }
-    tokio::fs::create_dir_all(&install_dir)
-        .await
-        .map_err(|e| AppError::io(&install_dir, e))?;
 
-    let archive_path = install_dir.join(format!("{}.part", asset.asset_name));
-    let client = build_external_http_client(Duration::from_secs(600));
-    on_progress(Some(3.0), "Downloading portable llama-server runtime");
+    let gpu_candidates: Vec<bool> = if has_gpu && os != OsFamily::Macos {
+        vec![true, false]
+    } else {
+        vec![has_gpu]
+    };
 
-    let mut last_err = None;
-    let mut downloaded_ok = false;
-    for base in candidate_llama_cpp_bases(bases_override) {
-        let url = format!("{base}/{}", asset.asset_name);
-        match download_and_verify_asset(
-            &client,
-            &url,
-            &archive_path,
-            asset.sha256,
-            cancel,
-            &mut on_progress,
-        )
-        .await
-        {
-            Ok(()) => {
-                downloaded_ok = true;
-                break;
-            }
-            Err(err) => {
-                if cancel.is_cancelled() {
-                    return Err(err);
+    let client = build_streaming_http_client();
+    let bases = candidate_llama_cpp_bases(bases_override);
+    let mut last_variant_err = None;
+
+    for attempt_gpu in gpu_candidates {
+        let asset = select_llama_cpp_asset(os, arch, attempt_gpu)?;
+        let variant_name = match (os, attempt_gpu) {
+            (OsFamily::Macos, true) => "metal",
+            (OsFamily::Macos, false) => "cpu",
+            (_, true) => "vulkan",
+            (_, false) => "cpu",
+        };
+        let staging_dir = install_dir.with_file_name(format!(
+            "{LLAMA_CPP_RELEASE_TAG}.staging.{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        tokio::fs::create_dir_all(&staging_dir)
+            .await
+            .map_err(|e| AppError::io(&staging_dir, e))?;
+
+        let archive_path = staging_dir.join(format!("{}.part", asset.asset_name));
+        on_progress(Some(3.0), "Downloading portable llama-server runtime");
+
+        let mut last_err = None;
+        let mut downloaded_ok = false;
+        for base in &bases {
+            let url = format!("{base}/{}", asset.asset_name);
+            match download_and_verify_asset(
+                &client,
+                &url,
+                &archive_path,
+                asset.sha256,
+                cancel,
+                &mut on_progress,
+            )
+            .await
+            {
+                Ok(()) => {
+                    downloaded_ok = true;
+                    break;
                 }
-                last_err = Some(err);
+                Err(err) => {
+                    if cancel.is_cancelled() {
+                        let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+                        return Err(err);
+                    }
+                    last_err = Some(err);
+                }
             }
         }
-    }
-    if !downloaded_ok {
-        return Err(last_err.unwrap_or_else(|| {
-            AppError::Message("Failed to download portable llama-server archive".to_string())
-        }));
-    }
-
-    on_progress(Some(16.0), "Extracting portable llama-server runtime");
-    match asset.archive_kind {
-        ArchiveKind::Zip => {
-            let ap = archive_path.clone();
-            let dest = install_dir.clone();
-            tokio::task::spawn_blocking(move || extract_zip_archive(&ap, &dest))
-                .await
-                .map_err(|e| AppError::Message(format!("Zip extract join failed: {e}")))??;
+        if !downloaded_ok {
+            let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+            last_variant_err = Some(last_err.unwrap_or_else(|| {
+                AppError::Message("Failed to download portable llama-server archive".to_string())
+            }));
+            continue;
         }
-        ArchiveKind::TarGz => {
-            extract_tar_gz_archive(&archive_path, &install_dir).await?;
+
+        on_progress(Some(16.0), "Extracting portable llama-server runtime");
+        let extract_res = match asset.archive_kind {
+            ArchiveKind::Zip => {
+                let ap = archive_path.clone();
+                let dest = staging_dir.clone();
+                tokio::task::spawn_blocking(move || extract_zip_archive(&ap, &dest))
+                    .await
+                    .map_err(|e| AppError::Message(format!("Zip extract join failed: {e}")))?
+            }
+            ArchiveKind::TarGz => extract_tar_gz_archive(&archive_path, &staging_dir).await,
+        };
+        if let Err(err) = extract_res {
+            let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+            last_variant_err = Some(err);
+            continue;
         }
+        let _ = tokio::fs::remove_file(&archive_path).await;
+
+        let Some(staged_exe) = find_llama_server_recursive(&staging_dir) else {
+            let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+            last_variant_err = Some(AppError::Message(format!(
+                "Portable runtime archive '{}' did not contain llama-server",
+                asset.asset_name
+            )));
+            continue;
+        };
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&staged_exe, std::fs::Permissions::from_mode(0o755));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = tokio::process::Command::new("xattr")
+                .args(["-dr", "com.apple.quarantine"])
+                .arg(&staging_dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .await;
+        }
+
+        let staged_check = staged_exe.clone();
+        let smoke_res = tokio::task::spawn_blocking(move || smoke_test_llama_server(&staged_check))
+            .await
+            .map_err(|e| AppError::Message(format!("Smoke test task failed: {e}")))?;
+        if let Err(err) = smoke_res {
+            log::warn!("[local_models] llama-server {variant_name} smoke check failed: {err}");
+            let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+            last_variant_err = Some(err);
+            continue;
+        }
+
+        let rel_str = staged_exe
+            .strip_prefix(&staging_dir)
+            .map_err(|e| AppError::Message(format!("Invalid extracted runtime path: {e}")))?
+            .to_string_lossy()
+            .to_string();
+
+        if install_dir.exists() {
+            let mut removed = false;
+            for _ in 0..5 {
+                if tokio::fs::remove_dir_all(&install_dir).await.is_ok() {
+                    removed = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            if !removed && install_dir.exists() {
+                let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+                return Err(AppError::Message(format!(
+                    "Existing runtime directory '{}' is locked by another process",
+                    install_dir.display()
+                )));
+            }
+        }
+        tokio::fs::rename(&staging_dir, &install_dir)
+            .await
+            .map_err(|e| {
+                let _ = std::fs::remove_dir_all(&staging_dir);
+                AppError::io(&install_dir, e)
+            })?;
+
+        let exe_path = install_dir.join(&rel_str);
+        atomic_write_json(
+            &install_dir.join(".verified.json"),
+            &VerifiedRuntimeManifest {
+                tag: asset.tag.to_string(),
+                asset: asset.asset_name.to_string(),
+                sha256: asset.sha256.to_string(),
+                exe_rel_path: rel_str,
+                variant: Some(variant_name.to_string()),
+            },
+        )?;
+
+        return Ok(exe_path);
     }
-    let _ = tokio::fs::remove_file(&archive_path).await;
 
-    let exe_path = find_llama_server_recursive(&install_dir).ok_or_else(|| {
-        AppError::Message(format!(
-            "Portable runtime archive '{}' did not contain llama-server",
-            asset.asset_name
-        ))
-    })?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&exe_path, std::fs::Permissions::from_mode(0o755));
-    }
-
-    let rel = exe_path
-        .strip_prefix(&install_dir)
-        .map_err(|e| AppError::Message(format!("Invalid extracted runtime path: {e}")))?;
-    let rel_str = rel.to_string_lossy().to_string();
-    atomic_write_json(
-        &install_dir.join(".verified.json"),
-        &VerifiedRuntimeManifest {
-            tag: asset.tag.to_string(),
-            asset: asset.asset_name.to_string(),
-            sha256: asset.sha256.to_string(),
-            exe_rel_path: rel_str,
-        },
-    )?;
-
-    Ok(exe_path)
+    Err(last_variant_err.unwrap_or_else(|| {
+        AppError::Message("Failed to install and verify portable llama-server runtime".to_string())
+    }))
 }
 
 async fn ensure_ollama_daemon_running<F>(
@@ -802,12 +1125,23 @@ where
         cmd.creation_flags(0x08000000 | 0x00000200);
     }
 
-    cmd.spawn()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| AppError::Message(format!("Failed to spawn '{bin} serve': {e}")))?;
 
     for _ in 0..60 {
         if cancel.is_cancelled() {
             return Err(AppError::Message("Deploy cancelled by user".to_string()));
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            let log_tail = std::fs::read_to_string(&log_path)
+                .map(|s| truncate_tail_utf8(s.trim(), 600))
+                .unwrap_or_default();
+            return Err(AppError::Message(if log_tail.is_empty() {
+                format!("Ollama daemon exited immediately with status {status}")
+            } else {
+                format!("Ollama daemon exited immediately ({status}): {log_tail}")
+            }));
         }
         if let Ok(resp) = client.get(OLLAMA_TAGS_URL).send().await {
             if resp.status().is_success() {
@@ -842,9 +1176,10 @@ where
 
     match engine {
         LocalEngine::LlamaCpp => {
-            let mut avail = detect_local_engine(LocalEngine::LlamaCpp);
-            if !avail.installed {
-                let exe = ensure_portable_llama_server(
+            let exe = if let Some(existing) = managed_llama_server_path() {
+                existing
+            } else {
+                ensure_portable_llama_server(
                     current_os_family(),
                     std::env::consts::ARCH,
                     local_has_gpu_accel(),
@@ -852,12 +1187,15 @@ where
                     cancel,
                     &mut on_progress,
                 )
-                .await?;
-                avail.installed = true;
-                avail.executable_path = Some(exe.to_string_lossy().to_string());
-                avail.version = Some(LLAMA_CPP_RELEASE_TAG.to_string());
-            }
-            Ok(avail)
+                .await?
+            };
+            Ok(EngineAvailabilityDto {
+                engine: LocalEngine::LlamaCpp,
+                installed: true,
+                running: false,
+                version: Some(LLAMA_CPP_RELEASE_TAG.to_string()),
+                executable_path: Some(exe.to_string_lossy().to_string()),
+            })
         }
         LocalEngine::Ollama => {
             let mut avail = detect_local_engine(LocalEngine::Ollama);

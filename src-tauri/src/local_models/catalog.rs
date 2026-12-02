@@ -103,6 +103,8 @@ pub struct CatalogArchitecture {
 pub struct CatalogContext {
     pub native_max_tokens: u32,
     pub extended_max_tokens: Option<u32>,
+    #[serde(default)]
+    pub extension_method: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -314,20 +316,11 @@ const fn engine_compatible_with_device(engine: LocalEngine, device: &DeviceNodeD
             ),
         },
         DeviceKind::Ssh => match device.vendor {
-            HardwareVendor::Nvidia => matches!(
-                engine,
-                LocalEngine::Sglang
-                    | LocalEngine::Vllm
-                    | LocalEngine::Ollama
-                    | LocalEngine::LlamaCpp
-            ),
-            HardwareVendor::Apple => matches!(
-                engine,
-                LocalEngine::Mlx | LocalEngine::Ollama | LocalEngine::LlamaCpp
-            ),
-            HardwareVendor::Amd | HardwareVendor::Intel | HardwareVendor::Cpu => {
-                matches!(engine, LocalEngine::Ollama | LocalEngine::LlamaCpp)
-            }
+            HardwareVendor::Nvidia => matches!(engine, LocalEngine::Sglang | LocalEngine::Vllm),
+            HardwareVendor::Apple
+            | HardwareVendor::Amd
+            | HardwareVendor::Intel
+            | HardwareVendor::Cpu => false,
         },
     }
 }
@@ -436,6 +429,7 @@ pub fn discover_models_for_device(
 
     let installed_by_model: HashMap<&str, &LocalServiceDto> = services
         .iter()
+        .filter(|s| s.device_id == device.device_id)
         .filter_map(|s| s.model_id.as_deref().map(|mid| (mid, s)))
         .collect();
 
@@ -465,7 +459,7 @@ pub fn discover_models_for_device(
                     && engine_compatible_with_device(r.engine, device)
             })
             .collect();
-        if recipes.is_empty() {
+        if recipes.is_empty() && device.kind == DeviceKind::Local {
             recipes = CATALOG
                 .recipes
                 .values()
@@ -507,6 +501,8 @@ pub fn discover_models_for_device(
                         .max(ContextTokens::K64.get()),
                 );
                 let est = estimate_vram(&vram_params, ContextTokens::K64, 1);
+                let est_vram_gb_at_64k =
+                    ((est.total_bytes as f64) / (GIB_BYTES as f64) * 10.0).round() / 10.0;
                 let fit_status = if safe_ctx.is_some() {
                     if est.utilization_pct <= 78.0 {
                         FitStatus::Fit
@@ -537,6 +533,7 @@ pub fn discover_models_for_device(
                         .map(|c| c.get())
                         .unwrap_or(ContextTokens::K64.get()),
                     est_decode_tok_s: speed,
+                    est_vram_gb_at_64k,
                     kv_dtype: kv_dtype.as_str().to_string(),
                 }
             })
@@ -577,9 +574,10 @@ pub fn discover_models_for_device(
 
         let best = &options[0];
         let fit_status = if let Some(rec) = sku_rec {
-            match rec.fit_level {
-                FitStatus::Fit | FitStatus::Tight => rec.fit_level,
-                FitStatus::NoFit => best.fit_status,
+            match (best.fit_status, rec.fit_level) {
+                (FitStatus::NoFit, _) => FitStatus::NoFit,
+                (_, FitStatus::Fit | FitStatus::Tight) => rec.fit_level,
+                (_, FitStatus::NoFit) => best.fit_status,
             }
         } else {
             best.fit_status
@@ -593,7 +591,7 @@ pub fn discover_models_for_device(
             .unwrap_or(best.safe_context_tokens);
         let est_vram_64k = sku_rec
             .map(|r| r.total_gb_at_64k)
-            .unwrap_or((best.weight_gb * 1.15 * 100.0).round() / 100.0);
+            .unwrap_or(best.est_vram_gb_at_64k);
         let has_verified_benchmark = sku_rec.map(|r| r.has_verified_benchmark).unwrap_or(false);
 
         if fit_status != FitStatus::NoFit {

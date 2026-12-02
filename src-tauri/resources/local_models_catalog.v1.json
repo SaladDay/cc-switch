@@ -2,9 +2,9 @@
   "schemaVersion": "ccs-registry.catalog/v1",
   "generatedAt": "2026-12-02T01:45:00Z",
   "stats": {
-    "modelCount": 15,
+    "modelCount": 16,
     "hardwareCount": 6,
-    "recipeCount": 30,
+    "recipeCount": 45,
     "submissionCount": 28,
     "benchmarkCount": 10,
     "verifiedQuorumCount": 9,
@@ -706,6 +706,52 @@
         "coder",
         "1m-context",
         "recommended"
+      ],
+      "status": "active"
+    },
+    "qwen25-coder-3b": {
+      "schemaVersion": "ccs-registry.model/v1",
+      "modelId": "qwen25-coder-3b",
+      "displayName": "Qwen2.5-Coder-3B",
+      "family": "qwen2.5-coder",
+      "hfRepoId": "Qwen/Qwen2.5-Coder-3B-Instruct",
+      "license": "Apache-2.0",
+      "releaseDate": "2024-11-12",
+      "architecture": {
+        "type": "dense",
+        "totalParamsBillions": 3.09,
+        "activeParamsBillions": 3.09,
+        "numLayers": 36,
+        "numKvHeads": 2,
+        "headDim": 128
+      },
+      "context": {
+        "nativeMaxTokens": 32768,
+        "extendedMaxTokens": 131072,
+        "extensionMethod": "yarn"
+      },
+      "kvCache": {
+        "attentionType": "gqa",
+        "globalBytesPerTokFp16": 36864,
+        "localBytesPerTokFp16": 0,
+        "slidingWindowTokens": 0,
+        "fixedStateBytes": 0,
+        "numKvHeads": 2
+      },
+      "evals": {
+        "codingScore": 60.5,
+        "benchmarkName": "Aider-Polyglot-Eq",
+        "benchmarkVersion": "2024-11",
+        "sourceUrl": "https://qwenlm.github.io/blog/qwen2.5-coder-family/"
+      },
+      "capabilities": {
+        "toolCall": true,
+        "reasoning": false
+      },
+      "tags": [
+        "coder",
+        "lightweight",
+        "laptop"
       ],
       "status": "active"
     }
@@ -2500,6 +2546,47 @@
         "repo": "unsloth/Qwen3-235B-A22B-GGUF",
         "weightGb": 132.0,
         "filePattern": "Q4_K_M/*.gguf"
+      },
+      "contextPolicy": {
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "preferredKvDtypes": [
+          "q8_0"
+        ]
+      },
+      "status": "active"
+    },
+    "qwen25-coder-3b/llamacpp-q4km": {
+      "recipeId": "llamacpp-q4km",
+      "modelId": "qwen25-coder-3b",
+      "engine": "llama_cpp",
+      "quant": "Q4_K_M",
+      "weightBytesPerParam": 0.5625,
+      "artifact": {
+        "source": "huggingface",
+        "repo": "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
+        "weightGb": 2.0,
+        "filePattern": "*q4_k_m*.gguf"
+      },
+      "contextPolicy": {
+        "minTokens": 65536,
+        "defaultAutoCapTokens": 131072,
+        "preferredKvDtypes": [
+          "q8_0"
+        ]
+      },
+      "status": "active"
+    },
+    "qwen25-coder-3b/ollama-q4km": {
+      "recipeId": "ollama-q4km",
+      "modelId": "qwen25-coder-3b",
+      "engine": "ollama",
+      "quant": "Q4_K_M",
+      "weightBytesPerParam": 0.5625,
+      "artifact": {
+        "source": "ollama",
+        "repo": "qwen2.5-coder:3b",
+        "weightGb": 2.0
       },
       "contextPolicy": {
         "minTokens": 65536,

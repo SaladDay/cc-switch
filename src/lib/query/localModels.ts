@@ -76,6 +76,8 @@ export function useBindLocalToolsMutation() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
       void qc.invalidateQueries({ queryKey: ["providers"] });
+      void qc.invalidateQueries({ queryKey: ["proxyStatus"] });
+      void qc.invalidateQueries({ queryKey: ["proxyTakeoverStatus"] });
     },
   });
 }
@@ -96,6 +98,9 @@ export function useStopLocalServiceMutation() {
     mutationFn: (sourceId: string) => localModelsApi.stopService(sourceId),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
+      void qc.invalidateQueries({ queryKey: ["providers"] });
+      void qc.invalidateQueries({ queryKey: ["proxyStatus"] });
+      void qc.invalidateQueries({ queryKey: ["proxyTakeoverStatus"] });
     },
   });
 }
@@ -108,6 +113,8 @@ export function useRemoveLocalServiceMutation() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
       void qc.invalidateQueries({ queryKey: ["providers"] });
+      void qc.invalidateQueries({ queryKey: ["proxyStatus"] });
+      void qc.invalidateQueries({ queryKey: ["proxyTakeoverStatus"] });
     },
   });
 }
@@ -125,5 +132,11 @@ export function useSetKeepAliveMutation() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: localModelsKeys.overview });
     },
+  });
+}
+
+export function useTestLocalServiceMutation() {
+  return useMutation({
+    mutationFn: (sourceId: string) => localModelsApi.testService(sourceId),
   });
 }

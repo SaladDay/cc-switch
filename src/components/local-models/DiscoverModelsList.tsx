@@ -1,18 +1,20 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight } from "lucide-react";
-import type { DiscoverModel } from "@/lib/api/localModels";
+import type { DeviceNode, DiscoverModel } from "@/lib/api/localModels";
 import { extractParetoFrontier } from "@/lib/localModels/pareto";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface DiscoverModelsListProps {
   models: DiscoverModel[];
+  activeDevice?: DeviceNode;
   hoveredModelId: string | null;
   onHoverModel: (modelId: string | null) => void;
   onSelectInstall: (model: DiscoverModel) => void;
   onManageInstalled: (sourceId: string) => void;
   onOpenMore: () => void;
+  onOpenAddSsh?: () => void;
 }
 
 function formatCompactNumber(value: number): string {
@@ -21,13 +23,17 @@ function formatCompactNumber(value: number): string {
 
 export function DiscoverModelsList({
   models,
+  activeDevice,
   hoveredModelId,
   onHoverModel,
   onSelectInstall,
   onManageInstalled,
   onOpenMore,
+  onOpenAddSsh,
 }: DiscoverModelsListProps) {
   const { t } = useTranslation();
+  const isDiscreteGpu =
+    activeDevice?.vendor === "nvidia" || activeDevice?.vendor === "amd";
 
   const frontierIds = useMemo(
     () => new Set(extractParetoFrontier(models).map((p) => p.modelId)),
@@ -73,8 +79,27 @@ export function DiscoverModelsList({
       </div>
 
       {runnable.length === 0 ? (
-        <div className="px-4 py-6 text-center text-body text-fg-2">
-          {t("localModels.discover.empty")}
+        <div className="space-y-3 px-4 py-8 text-center">
+          <p className="text-body text-fg-2">
+            {t("localModels.discover.empty")}
+          </p>
+          {activeDevice && (
+            <p className="text-caption tabular-nums text-fg-3">
+              {t("localModels.discover.detectedMemory", {
+                gb: formatCompactNumber(activeDevice.memoryPoolGb),
+              })}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {onOpenAddSsh && (
+              <Button variant="solid" size="compact" onClick={onOpenAddSsh}>
+                {t("localModels.ssh.addButton")}
+              </Button>
+            )}
+            <Button variant="neutral" size="compact" onClick={onOpenMore}>
+              {t("localModels.discover.moreButton")}
+            </Button>
+          </div>
         </div>
       ) : (
         <div className="divide-y divide-border">
@@ -106,13 +131,18 @@ export function DiscoverModelsList({
                     )}
                   />
                   <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="truncate text-body font-medium text-fg-1">
                         {model.displayName}
                       </span>
                       {model.isSweetSpot && (
                         <span className="shrink-0 rounded bg-action-soft px-1.5 py-0.5 text-[11px] font-medium text-action-text">
                           {t("localModels.recommended")}
+                        </span>
+                      )}
+                      {model.fitStatus === "tight" && (
+                        <span className="shrink-0 rounded bg-warning-soft px-1.5 py-0.5 text-[11px] font-medium text-warning-text">
+                          {t("localModels.fit.tight")}
                         </span>
                       )}
                       {model.isInstalled && (
@@ -122,8 +152,18 @@ export function DiscoverModelsList({
                       )}
                     </div>
                     <div className="text-caption tabular-nums text-fg-2">
-                      {formatCompactNumber(model.estDecodeTokS)} tok/s ·{" "}
-                      {formatCompactNumber(model.estVramGbAt64k)} GB
+                      {t("localModels.discover.speedMetric", {
+                        speed: Math.round(model.estDecodeTokS),
+                      })}{" "}
+                      ·{" "}
+                      {t(
+                        isDiscreteGpu
+                          ? "localModels.discover.vramMetric"
+                          : "localModels.discover.memoryMetric",
+                        {
+                          gb: formatCompactNumber(model.estVramGbAt64k),
+                        },
+                      )}
                     </div>
                   </div>
                 </div>

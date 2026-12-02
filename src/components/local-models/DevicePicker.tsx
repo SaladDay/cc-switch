@@ -9,6 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 
 interface DevicePickerProps {
   devices: DeviceNode[];
@@ -29,6 +30,12 @@ function renderDeviceIcon(kind: DeviceKind) {
       return _exhaustive;
     }
   }
+}
+
+function getSshDotClass(device: DeviceNode): string {
+  if (!device.reachable) return "bg-danger";
+  if (device.runtimeWarning) return "bg-warning";
+  return "bg-success";
 }
 
 export function DevicePicker({
@@ -56,6 +63,15 @@ export function DevicePicker({
           className="gap-1.5"
         >
           {renderDeviceIcon(active.kind)}
+          {active.kind === "ssh" && (
+            <span
+              className={cn(
+                "h-1.5 w-1.5 shrink-0 rounded-full",
+                getSshDotClass(active),
+              )}
+              aria-hidden="true"
+            />
+          )}
           <span className="max-w-[220px] truncate">{active.displayName}</span>
           <ChevronDown className="h-3.5 w-3.5 text-fg-3" />
         </Button>
@@ -69,6 +85,15 @@ export function DevicePicker({
           >
             <div className="flex min-w-0 items-center gap-2">
               {renderDeviceIcon(device.kind)}
+              {device.kind === "ssh" && (
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                    getSshDotClass(device),
+                  )}
+                  aria-hidden="true"
+                />
+              )}
               <span className="truncate">{device.displayName}</span>
             </div>
             {device.kind === "ssh" && (

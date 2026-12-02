@@ -78,6 +78,7 @@ export interface ModelInstallOption {
   fitStatus: FitStatus;
   safeContextTokens: number;
   estDecodeTokS: number;
+  estVramGbAt64k: number;
   kvDtype: string;
 }
 
@@ -145,6 +146,7 @@ export interface LocalModelsOverview {
   devices: DeviceNode[];
   discoverModels: DiscoverModel[];
   services: LocalService[];
+  activeDeploys?: DeployProgressEvent[];
 }
 
 export interface DeployRequest {
@@ -169,6 +171,15 @@ export interface DeployProgressEvent {
   stage: DeployStage;
   progressPct?: number | null;
   message?: string | null;
+  error?: string | null;
+  boundTools?: BindableAppId[];
+  warnings?: string[];
+}
+
+export interface LocalServiceTestResult {
+  ok: boolean;
+  latencyMs: number;
+  replyPreview?: string | null;
   error?: string | null;
 }
 
@@ -227,4 +238,6 @@ export const localModelsApi = {
     invoke("local_models_set_keep_alive", { sourceId, keepAlive }),
   bindTools: (request: BindToolsRequest): Promise<BindToolsResult> =>
     invoke("local_models_bind_tools", { request }),
+  testService: (sourceId: string): Promise<LocalServiceTestResult> =>
+    invoke("local_models_test_service", { sourceId }),
 };

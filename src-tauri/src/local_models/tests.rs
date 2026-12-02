@@ -38,12 +38,13 @@ use crate::local_models::gguf_downloader::{
     download_gguf_recipe, glob_match_ci, validate_safe_rel_path,
 };
 use crate::local_models::hardware::{
-    parse_nvidia_smi_csv, parse_nvidia_smi_probe, parse_nvidia_smi_probe_excluding_pids,
-    parse_ssh_docker_info, probe_ssh_device_snapshot,
+    classify_ssh_error, parse_nvidia_smi_csv, parse_nvidia_smi_probe,
+    parse_nvidia_smi_probe_excluding_pids, parse_ssh_docker_info, parse_ssh_target,
+    probe_ssh_device_snapshot,
 };
 use crate::local_models::provider_upsert::{
-    apply_bindings_for_service, build_local_provider_payload, ensure_local_proxy_takeover,
-    local_bind_capability, LocalBindCapability,
+    apply_bindings_for_service, build_local_provider_payload, local_bind_capability,
+    unbind_and_cleanup_source, LocalBindCapability,
 };
 use crate::local_models::runtime::LocalRuntimeManager;
 use crate::local_models::ssh_deploy::{
@@ -188,7 +189,7 @@ fn pareto_frontier_eliminates_dominated_points() {
 
 #[test]
 fn embedded_catalog_loads_and_scores_device() {
-    assert_eq!(CATALOG.stats.model_count, 15);
+    assert_eq!(CATALOG.stats.model_count, 16);
     assert!(CATALOG.stats.models_supporting_1m_context >= 4);
 
     let device = DeviceNodeDto {
@@ -209,7 +210,7 @@ fn embedded_catalog_loads_and_scores_device() {
         engines: Vec::new(),
     };
     let models = discover_models_for_device(&device, &[]);
-    assert_eq!(models.len(), 15);
+    assert_eq!(models.len(), 16);
     assert!(models.iter().any(|m| m.is_pareto));
     assert!(models.iter().any(|m| m.fit_status == FitStatus::Fit));
     assert!(models.iter().any(|m| m.fit_status == FitStatus::NoFit));
@@ -661,8 +662,9 @@ async fn loopback_stop_service_unloads_ollama_with_keep_alive_zero() {
     })
     .expect("persist service");
 
+    let state = make_test_state();
     let mgr = LocalRuntimeManager::with_ollama_base_url(&base_url);
-    mgr.stop_service(&source_id)
+    mgr.stop_service(&state, &source_id)
         .await
         .expect("stop_service should unload ollama");
 
@@ -674,11 +676,41 @@ async fn loopback_stop_service_unloads_ollama_with_keep_alive_zero() {
     server.abort();
 }
 
-#[test]
+#[tokio::test]
 #[serial_test::serial]
-fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
+async fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
     let _home = TempUserHome::new();
     let state = make_test_state();
+    let mut cfg = state
+        .db
+        .get_global_proxy_config()
+        .await
+        .expect("read proxy cfg");
+    cfg.listen_port = 0;
+    state
+        .db
+        .update_global_proxy_config(cfg)
+        .await
+        .expect("set ephemeral proxy port");
+
+    let fallback = Provider::with_id(
+        "claude-cloud-fallback".to_string(),
+        "Cloud Fallback".to_string(),
+        json!({
+            "env": {
+                "ANTHROPIC_AUTH_TOKEN": "sk-ant-fallback",
+                "ANTHROPIC_BASE_URL": "https://api.anthropic.com"
+            }
+        }),
+        None,
+    );
+    state
+        .db
+        .save_provider("claude", &fallback)
+        .expect("save initial claude direct fallback");
+    crate::services::ProviderService::switch(&state, AppType::Claude, "claude-cloud-fallback")
+        .expect("activate claude direct fallback");
+
     let svc = sample_service(
         LocalEngine::Ollama,
         "http://127.0.0.1:11434",
@@ -691,32 +723,64 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
         BindableAppId::Codex,
         BindableAppId::Opencode,
     ];
-    let (bindings, warnings) =
-        apply_bindings_for_service(&state, &svc, &supported_apps).expect("initial bind");
-    assert!(warnings.is_empty());
+    let (bindings, warnings) = apply_bindings_for_service(&state, &svc, &supported_apps)
+        .await
+        .expect("initial bind");
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(bindings.len(), 3);
 
     let gemini_err = apply_bindings_for_service(&state, &svc, &[BindableAppId::Gemini])
+        .await
         .expect_err("gemini should reject unsupported local bind");
     assert!(matches!(gemini_err, AppError::InvalidInput(_)));
+
+    assert!(crate::mode::current::is_proxy(&AppType::Claude));
+    assert!(crate::mode::current::is_proxy(&AppType::Codex));
+    let claude_in_use = crate::mode::current::provider_for(
+        &state.db,
+        &AppType::Claude,
+        crate::mode::current::Purpose::InUse,
+    )
+    .expect("in_use claude")
+    .expect("claude in_use present");
+    assert_ne!(claude_in_use, "claude-cloud-fallback");
+    assert_eq!(
+        crate::mode::current::provider_for(
+            &state.db,
+            &AppType::Claude,
+            crate::mode::current::Purpose::Direct,
+        )
+        .expect("direct claude")
+        .as_deref(),
+        Some("claude-cloud-fallback"),
+        "binding local model must preserve Direct pointer without overwriting it"
+    );
 
     let claude_json: Value = serde_json::from_str(
         &std::fs::read_to_string(crate::config::get_claude_settings_path())
             .expect("claude live settings"),
     )
     .expect("parse claude settings");
-    assert_eq!(
-        claude_json["env"]["ANTHROPIC_BASE_URL"],
-        "http://127.0.0.1:11434"
+    let claude_base_url = claude_json["env"]["ANTHROPIC_BASE_URL"]
+        .as_str()
+        .expect("claude proxy base url");
+    assert!(
+        claude_base_url.starts_with("http://127.0.0.1:"),
+        "expected claude live URL via local proxy, got {claude_base_url}"
     );
-    assert_eq!(claude_json["env"]["ANTHROPIC_MODEL"], "qwen3-coder:30b-64k");
+    assert!(claude_json["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"].is_string());
+    assert_eq!(
+        claude_json["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL_NAME"],
+        "qwen3-coder:30b-64k"
+    );
+    assert_eq!(
+        claude_json["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"],
+        "1"
+    );
 
     let codex_toml =
         std::fs::read_to_string(crate::codex_config::get_codex_config_path()).expect("codex toml");
-    assert!(codex_toml.contains("qwen3-coder:30b-64k"));
-    assert!(codex_toml.contains("http://127.0.0.1:11434/v1"));
-    assert!(codex_toml.contains("ccs-local"));
-    assert!(codex_toml.contains("model_context_window = 65536"));
+    assert!(codex_toml.contains("http://127.0.0.1:"));
 
     let opencode_json: Value = serde_json::from_str(
         &std::fs::read_to_string(
@@ -752,6 +816,10 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
                 .map(|l| l.source_id.as_str()),
             Some(svc.source_id.as_str())
         );
+        assert!(
+            !crate::proxy::provider_router::provider_supports_failover(app, &p),
+            "local providers must be exempt from cloud failover queue"
+        );
         if matches!(app, "claude" | "codex") {
             assert_eq!(
                 p.meta.as_ref().and_then(|m| m.api_format.as_deref()),
@@ -773,42 +841,25 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
         .db
         .save_provider("claude", &claude_row)
         .expect("update user metadata");
-    state
-        .db
-        .add_to_failover_queue("claude", &orig_id)
-        .expect("add to failover queue");
 
-    apply_bindings_for_service(&state, &svc, &supported_apps).expect("idempotent re-bind");
+    apply_bindings_for_service(&state, &svc, &supported_apps)
+        .await
+        .expect("idempotent re-bind");
 
     let all_claude = state.db.get_all_providers("claude").expect("all claude");
-    assert_eq!(all_claude.len(), 1);
+    assert_eq!(all_claude.len(), 2);
     let after = all_claude.get(&orig_id).expect("same provider id");
     assert_eq!(after.sort_index, Some(77));
     assert_eq!(after.created_at, orig_created_at);
     assert_eq!(after.notes.as_deref(), Some("pinned local note"));
-    assert!(after.in_failover_queue);
-
-    let fallback = Provider::with_id(
-        "claude-cloud-fallback".to_string(),
-        "Cloud Fallback".to_string(),
-        json!({
-            "env": {
-                "ANTHROPIC_AUTH_TOKEN": "sk-ant-fallback",
-                "ANTHROPIC_BASE_URL": "https://api.anthropic.com"
-            }
-        }),
-        None,
-    );
-    state
-        .db
-        .save_provider("claude", &fallback)
-        .expect("save fallback");
 
     let (remaining, unbind_warnings) =
         apply_bindings_for_service(&state, &svc, &[BindableAppId::Codex])
+            .await
             .expect("unbind claude and opencode");
     assert!(unbind_warnings.is_empty());
     assert_eq!(remaining.len(), 1);
+    assert!(!crate::mode::current::is_proxy(&AppType::Claude));
 
     assert_eq!(
         state
@@ -842,6 +893,23 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
             .is_none(),
         "OpenCode local provider should be removed from live config on unbind"
     );
+
+    unbind_and_cleanup_source(&state, &svc.source_id, true)
+        .await
+        .expect("cleanup local source rows on remove");
+    assert!(!crate::mode::current::is_proxy(&AppType::Codex));
+    for app in ["claude", "codex", "opencode"] {
+        assert!(
+            state
+                .db
+                .find_provider_by_local_source_id(app, &svc.source_id)
+                .expect("db lookup after remove")
+                .is_none(),
+            "local provider row should be deleted from {app} on remove"
+        );
+    }
+
+    let _ = state.proxy_service.stop().await;
 }
 
 #[test]
@@ -1064,7 +1132,7 @@ fn desktop_catalog_offers_gguf_for_all_14_models_and_excludes_vllm_on_local() {
         engines: Vec::new(),
     };
     let models = discover_models_for_device(&win_desktop, &[]);
-    assert_eq!(models.len(), 15);
+    assert_eq!(models.len(), 16);
     let gguf_models = models
         .iter()
         .filter(|m| {
@@ -1073,7 +1141,7 @@ fn desktop_catalog_offers_gguf_for_all_14_models_and_excludes_vllm_on_local() {
                 .any(|o| o.engine == LocalEngine::LlamaCpp)
         })
         .count();
-    assert_eq!(gguf_models, 14);
+    assert_eq!(gguf_models, 15);
     for m in &models {
         if m.model_id != "deepseek-r1-0528" {
             assert_ne!(m.recommended_engine, LocalEngine::Vllm);
@@ -1483,7 +1551,7 @@ fn parses_macos_scutil_proxy_configurations() {
         SystemProxyEnv {
             http_proxy: None,
             https_proxy: None,
-            all_proxy: Some("socks5://127.0.0.1:1080".to_string()),
+            all_proxy: Some("socks5h://127.0.0.1:1080".to_string()),
         }
     );
 
@@ -1700,10 +1768,11 @@ async fn real_e2e_portable_llama_server_download_gguf_and_proxy_infer() {
         "qwen25-05b-local",
         65_536,
     );
-    let (bound_tools, mut warnings) =
+    let (bound_tools, warnings) =
         apply_bindings_for_service(&state, &svc, &[BindableAppId::Claude, BindableAppId::Codex])
+            .await
             .expect("bind claude and codex");
-    ensure_local_proxy_takeover(&state, &bound_tools, &mut warnings).await;
+    assert_eq!(bound_tools.len(), 2);
     assert!(warnings.is_empty(), "takeover warnings: {warnings:?}");
 
     let status = state
@@ -2024,5 +2093,145 @@ HTTPServer(('0.0.0.0', 8000), H).serve_forever()"#;
     assert!(
         !remaining.iter().any(|c| c.name == managed_name),
         "managed test container should be fully removed"
+    );
+}
+
+#[test]
+fn parse_ssh_target_and_classify_ssh_error_handle_common_user_formats_and_errors() {
+    assert_eq!(
+        parse_ssh_target("alice@gpu.example.com").expect("plain target"),
+        ("alice@gpu.example.com".to_string(), None)
+    );
+    assert_eq!(
+        parse_ssh_target("ssh -p 2222 root@10.0.0.8").expect("ssh command"),
+        ("root@10.0.0.8".to_string(), Some(2222))
+    );
+    assert_eq!(
+        parse_ssh_target("ssh://ubuntu@gpu.internal:2200").expect("ssh url"),
+        ("ubuntu@gpu.internal".to_string(), Some(2200))
+    );
+    assert_eq!(
+        parse_ssh_target("bob@gpu-box:2022").expect("host:port"),
+        ("bob@gpu-box".to_string(), Some(2022))
+    );
+    assert!(parse_ssh_target("-oProxyCommand=id").is_err());
+
+    let auth_msg = classify_ssh_error("Permission denied (publickey,password).", "alice@gpu");
+    assert!(auth_msg.contains("alice@gpu"));
+    let host_msg = classify_ssh_error("Host key verification failed.", "alice@gpu");
+    assert!(host_msg.contains("Connect once in a terminal"));
+    let dns_msg = classify_ssh_error("Could not resolve hostname foo: nodename", "foo");
+    assert!(dns_msg.contains("foo"));
+}
+
+#[test]
+fn eight_gb_laptop_fits_small_coder_and_exposes_real_vram_at_64k() {
+    let laptop_8gb = DeviceNodeDto {
+        device_id: "local".to_string(),
+        display_name: "8 GB Windows Laptop".to_string(),
+        kind: DeviceKind::Local,
+        vendor: HardwareVendor::Nvidia,
+        os_family: OsFamily::Windows,
+        matched_sku_id: None,
+        ssh_target: None,
+        reachable: true,
+        error_message: None,
+        runtime_warning: None,
+        memory_pool_gb: 6.4,
+        total_memory_gb: 8.0,
+        memory_bandwidth_gbps: 192.0,
+        gpus: vec![GpuDescriptorDto {
+            index: 0,
+            name: "RTX 4060 Laptop".to_string(),
+            total_vram_gb: 8.0,
+            free_vram_gb: 6.4,
+            in_use_by_external: false,
+            gpu_uuid: None,
+            driver_version: Some("566.36".to_string()),
+        }],
+        engines: Vec::new(),
+    };
+    let models = discover_models_for_device(&laptop_8gb, &[]);
+    let small = models
+        .iter()
+        .find(|m| m.model_id == "qwen25-coder-3b")
+        .expect("qwen25-coder-3b present");
+    assert_ne!(small.fit_status, FitStatus::NoFit);
+    assert!(small.est_vram_gb_at_64k > small.install_options[0].weight_gb);
+    assert!(small.install_options[0].est_vram_gb_at_64k > 0.0);
+}
+
+#[test]
+fn ssh_device_restricts_recipes_to_container_engines_and_isolates_installed_flags_by_device() {
+    let ssh_dev = DeviceNodeDto {
+        device_id: "ssh-lab-1".to_string(),
+        display_name: "Lab RTX 4090".to_string(),
+        kind: DeviceKind::Ssh,
+        vendor: HardwareVendor::Nvidia,
+        os_family: OsFamily::Linux,
+        matched_sku_id: None,
+        ssh_target: Some("alice@lab-gpu".to_string()),
+        reachable: true,
+        error_message: None,
+        runtime_warning: None,
+        memory_pool_gb: 24.0,
+        total_memory_gb: 24.0,
+        memory_bandwidth_gbps: 1008.0,
+        gpus: vec![GpuDescriptorDto {
+            index: 0,
+            name: "NVIDIA GeForce RTX 4090".to_string(),
+            total_vram_gb: 24.0,
+            free_vram_gb: 22.0,
+            in_use_by_external: false,
+            gpu_uuid: None,
+            driver_version: Some("560.35".to_string()),
+        }],
+        engines: Vec::new(),
+    };
+
+    let mut local_installed = sample_service(
+        LocalEngine::LlamaCpp,
+        "http://127.0.0.1:18080",
+        "qwen3-8b",
+        65_536,
+    );
+    local_installed.model_id = Some("qwen3-8b".to_string());
+    local_installed.device_id = "local".to_string();
+
+    let models = discover_models_for_device(&ssh_dev, &[local_installed]);
+    let qwen3_8b = models
+        .iter()
+        .find(|m| m.model_id == "qwen3-8b")
+        .expect("qwen3-8b present");
+    assert!(
+        !qwen3_8b.is_installed,
+        "service installed on local must not mark remote SSH device model as installed"
+    );
+    for opt in &qwen3_8b.install_options {
+        assert!(
+            matches!(opt.engine, LocalEngine::Sglang | LocalEngine::Vllm),
+            "SSH NVIDIA device should only expose Sglang/Vllm container recipes, got {:?}",
+            opt.engine
+        );
+    }
+}
+
+#[test]
+fn parse_macos_scutil_proxy_keeps_socks5h_when_http_enabled_without_https() {
+    let scutil = "\
+  HTTPEnable : 1
+  HTTPProxy : 127.0.0.1
+  HTTPPort : 7890
+  HTTPSEnable : 0
+  SOCKSEnable : 1
+  SOCKSProxy : 127.0.0.1
+  SOCKSPort : 7891";
+    assert_eq!(
+        parse_macos_scutil_proxy(scutil),
+        SystemProxyEnv {
+            http_proxy: Some("http://127.0.0.1:7890".to_string()),
+            https_proxy: None,
+            all_proxy: Some("socks5h://127.0.0.1:7891".to_string()),
+        }
     );
 }

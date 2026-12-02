@@ -5337,6 +5337,14 @@
       "vllm": "vLLM",
       "sglang": "SGLang"
     },
+    "engineDesc": {
+      "ollama": "常用桌面本地模型引擎",
+      "mlx": "专为 Mac 苹果芯片优化的原生引擎",
+      "llama_cpp": "免配置便携引擎，未安装时自动为你下载",
+      "lm_studio": "带界面的桌面本地运行器",
+      "vllm": "远程 GPU 容器部署的高吞吐推理引擎",
+      "sglang": "远程 GPU 容器部署的高速推理引擎"
+    },
     "actions": {
       "refresh": "刷新",
       "install": "安装",
@@ -5344,6 +5352,7 @@
       "useModel": "接入工具",
       "bindTools": "去绑定",
       "start": "启动",
+      "reconnectTunnel": "重连隧道",
       "stop": "停止",
       "remove": "移除",
       "details": "详细信息"
@@ -5366,15 +5375,21 @@
       "title": "发现模型",
       "fitsTitle": "适配模型",
       "moreButton": "更多模型",
-      "empty": "当前设备显存暂无适配模型，可切换设备或查看全部模型。",
+      "empty": "当前设备显存/内存不足以运行内置模型，可添加远程 SSH GPU 机器或查看全部模型。",
+      "detectedMemory": "检测到当前可用内存/显存：{{gb}} GB",
       "moreCount": "全部 {{count}} 个模型",
       "scoreMetric": "编程 {{score}}",
       "speedMetric": "约 {{speed}} tok/s",
-      "memoryMetric": "约占 {{gb}} GB"
+      "memoryMetric": "约占 {{gb}} GB 内存",
+      "vramMetric": "约占 {{gb}} GB 显存"
     },
     "install": {
       "engineLabel": "选择运行方式",
       "autoInstallEngine": "将自动安装 {{engine}} 引擎",
+      "requiresManualEngine": "需先安装 {{engine}}",
+      "requiresManualEngineHint": "请先在本机安装 {{engine}}，或选择可自动安装的 llama.cpp。",
+      "noFitDisabledHint": "当前设备的可用内存或显存不足，无法运行该配置。",
+      "memoryBudget": "需约 {{needed}} GB / 可用 {{available}} GB",
       "sshContainerHint": "将在 SSH 机器的 GPU 容器中自动启动，并通过本地加密隧道接入。",
       "sshRemoteHint": "将部署在 SSH 远程机器上，并通过本地加密隧道接入。",
       "bindAfterInstall": "安装后自动接入",
@@ -5391,12 +5406,19 @@
       "stageReady": "安装完成",
       "stageFailed": "部署失败",
       "stageCancelled": "已取消部署",
-      "cancel": "取消安装"
+      "cancel": "取消安装",
+      "retry": "重试",
+      "autoBoundLabel": "已自动接入以下工具",
+      "viewMyModels": "查看我的模型",
+      "viewProgress": "查看进度",
+      "backgroundReadyToast": "模型已在后台部署完成并就绪"
     },
     "detail": {
       "engine": "运行引擎",
       "status": "运行状态",
+      "contextWindow": "上下文长度",
       "diskSize": "模型体积",
+      "boundTools": "已接入工具",
       "advanced": "高级连接信息",
       "endpoint": "服务地址",
       "servedName": "模型标识",
@@ -5404,17 +5426,25 @@
       "gpuIndices": "分配显卡",
       "externalGpuInUse": "外部显卡占用"
     },
+    "test": {
+      "sectionTitle": "模型连通性自检",
+      "button": "测试模型",
+      "success": "模型响应正常（耗时 {{ms}} ms）",
+      "failed": "模型测试失败"
+    },
     "more": {
       "title": "全部模型",
       "searchPlaceholder": "搜索模型名称...",
       "filterAll": "全部",
-      "filterFitOnly": "仅看本机可跑"
+      "filterFitOnly": "仅看本机可跑",
+      "memoryNeededVsAvailable": "需约 {{needed}} GB / 可用 {{available}} GB"
     },
     "bind": {
       "title": "将 {{name}} 接入工具",
       "autoUpgradeNotice": "绑定前将自动优化 Ollama 上下文设置，防止写代码时截断。",
       "confirm": "应用绑定",
       "success": "已将本地模型接入所选工具",
+      "unboundSuccess": "已取消所有工具中的本地模型绑定",
       "unsupported": "暂不支持",
       "proxyAutoEnableNotice": "将自动经由 CC Switch 本地代理完成协议转换与 KV 缓存保护。"
     },
@@ -5422,8 +5452,14 @@
       "addButton": "添加 SSH 机器",
       "badge": "SSH",
       "remove": "移除 SSH 机器",
+      "removeConfirmTitle": "移除 {{name}}？",
+      "removeConfirmMessage": "将从设备列表移除该 SSH 机器；已部署的模型需单独移除。",
+      "removed": "已移除 SSH 机器",
       "dialogTitle": "添加 SSH 远程机器",
       "targetLabel": "SSH 地址",
+      "targetPlaceholder": "ssh user@gpu-server -p 2222 或 user@gpu-server:2222",
+      "targetHint": "支持 user@host、user@host:port、ssh:// 或直接粘贴整条 ssh 命令。",
+      "unreachableBanner": "暂时无法连接该 SSH 机器，请检查网络或密钥配置后刷新重试。",
       "nameLabel": "显示名称（可选）",
       "namePlaceholder": "实验室显卡服务器",
       "probe": "测试连接",
@@ -5436,6 +5472,10 @@
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace 镜像地址",
       "hfEndpointPlaceholder": "https://hf-mirror.com"
+    },
+    "errors": {
+      "loadFailed": "加载本地模型状态失败",
+      "serviceNotFound": "刷新后未找到该模型服务"
     },
     "remove": {
       "title": "移除 {{name}}",

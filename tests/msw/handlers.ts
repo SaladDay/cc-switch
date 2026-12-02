@@ -694,6 +694,7 @@ export const handlers = [
               fitStatus: "fit",
               safeContextTokens: 65536,
               estDecodeTokS: 25.8,
+              estVramGbAt64k: 5.0,
               kvDtype: "q8",
             },
           ],
@@ -805,5 +806,8 @@ export const handlers = [
         warnings: [],
       });
     },
+  ),
+  http.post(`${TAURI_ENDPOINT}/local_models_test_service`, () =>
+    success({ ok: true, latencyMs: 42, replyPreview: "ok" }),
   ),
 ];

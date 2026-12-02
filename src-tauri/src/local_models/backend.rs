@@ -9,17 +9,18 @@ use super::catalog::discover_models_for_device;
 use super::discovery::discover_services;
 use super::domain::MIN_CODING_CONTEXT_TOKENS;
 use super::hardware::{
-    load_nodes_state, probe_local_device, probe_ssh_device, save_nodes_state, PersistedSshNode,
+    load_nodes_state, probe_local_device, probe_ssh_device, save_nodes_state, validate_ssh_target,
+    PersistedSshNode,
 };
-use super::provider_upsert::{apply_bindings_for_service, ensure_local_proxy_takeover};
+use super::provider_upsert::apply_bindings_for_service;
 use super::runtime::LocalRuntimeManager;
 use super::ssh_deploy::{
     container_name_for_source, inspect_remote_managed_containers, RemoteContainerInfo,
 };
 use super::types::{
     BindToolsRequest, BindToolsResult, DeployRequest, DeployStartResponse, DeviceKind,
-    DeviceNodeDto, HardwareVendor, LocalEngine, LocalModelsOverview, OsFamily,
-    RemoveServiceRequest, ServiceStatus, SshScanRequest, SshScanResult,
+    DeviceNodeDto, HardwareVendor, LocalEngine, LocalModelsOverview, LocalServiceTestResult,
+    OsFamily, RemoveServiceRequest, ServiceStatus, SshScanRequest, SshScanResult,
 };
 
 pub trait LocalModelHostBackend: Send + Sync {
@@ -55,10 +56,12 @@ pub trait LocalModelHostBackend: Send + Sync {
     ) -> impl std::future::Future<Output = Result<bool, AppError>> + Send;
     fn start_service(
         &self,
+        state: &AppState,
         source_id: &str,
     ) -> impl std::future::Future<Output = Result<(), AppError>> + Send;
     fn stop_service(
         &self,
+        state: &AppState,
         source_id: &str,
     ) -> impl std::future::Future<Output = Result<(), AppError>> + Send;
     fn remove_service(
@@ -76,7 +79,14 @@ pub trait LocalModelHostBackend: Send + Sync {
         state: &AppState,
         req: BindToolsRequest,
     ) -> impl std::future::Future<Output = Result<BindToolsResult, AppError>> + Send;
+    fn test_service(
+        &self,
+        state: &AppState,
+        source_id: &str,
+    ) -> impl std::future::Future<Output = Result<LocalServiceTestResult, AppError>> + Send;
     fn shutdown_non_keepalive(&self) -> impl std::future::Future<Output = ()> + Send;
+    fn reconcile_on_startup(&self, state: AppState)
+        -> impl std::future::Future<Output = ()> + Send;
 }
 
 #[derive(Default)]
@@ -255,6 +265,7 @@ impl LocalModelHostBackend for InProcessLocalBackend {
             devices,
             discover_models,
             services,
+            active_deploys: self.runtime.active_deploy_snapshots().await,
         })
     }
 
@@ -295,11 +306,12 @@ impl LocalModelHostBackend for InProcessLocalBackend {
         })
         .await
         .map_err(|e| AppError::Message(format!("SSH add task failed: {e}")))??;
+        let canonical_target = validate_ssh_target(&req.target)?;
         let mut nodes_state = load_nodes_state();
         nodes_state.ssh_nodes.push(PersistedSshNode {
             device_id: device.device_id.clone(),
             display_name: device.display_name.clone(),
-            target: req.target.trim().to_string(),
+            target: canonical_target,
             cache_dir: req
                 .cache_dir
                 .map(|s| s.trim().to_string())
@@ -341,12 +353,12 @@ impl LocalModelHostBackend for InProcessLocalBackend {
         self.runtime.cancel_deploy(job_id).await
     }
 
-    async fn start_service(&self, source_id: &str) -> Result<(), AppError> {
-        self.runtime.start_service(source_id).await
+    async fn start_service(&self, state: &AppState, source_id: &str) -> Result<(), AppError> {
+        self.runtime.start_service(state, source_id).await
     }
 
-    async fn stop_service(&self, source_id: &str) -> Result<(), AppError> {
-        self.runtime.stop_service(source_id).await
+    async fn stop_service(&self, state: &AppState, source_id: &str) -> Result<(), AppError> {
+        self.runtime.stop_service(state, source_id).await
     }
 
     async fn remove_service(
@@ -399,9 +411,8 @@ impl LocalModelHostBackend for InProcessLocalBackend {
             upgraded_context = true;
         }
 
-        let (bound_tools, mut warnings) =
-            apply_bindings_for_service(state, &target_service, &req.target_apps)?;
-        ensure_local_proxy_takeover(state, &bound_tools, &mut warnings).await;
+        let (bound_tools, warnings) =
+            apply_bindings_for_service(state, &target_service, &req.target_apps).await?;
 
         Ok(BindToolsResult {
             source_id: req.source_id,
@@ -412,7 +423,19 @@ impl LocalModelHostBackend for InProcessLocalBackend {
         })
     }
 
+    async fn test_service(
+        &self,
+        state: &AppState,
+        source_id: &str,
+    ) -> Result<LocalServiceTestResult, AppError> {
+        self.runtime.test_service(state, source_id).await
+    }
+
     async fn shutdown_non_keepalive(&self) {
         self.runtime.shutdown_non_keepalive().await;
+    }
+
+    async fn reconcile_on_startup(&self, state: AppState) {
+        self.runtime.reconcile_on_startup(state).await;
     }
 }

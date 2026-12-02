@@ -9,7 +9,7 @@ use crate::error::AppError;
 use super::catalog::CatalogLaunchTemplate;
 use super::domain::SourceId;
 use super::engine_installer::truncate_tail_utf8;
-use super::hardware::validate_ssh_target;
+use super::hardware::{classify_ssh_error, parse_ssh_target};
 use super::types::LocalEngine;
 use super::CancellationToken;
 
@@ -413,13 +413,13 @@ pub fn build_ssh_tunnel_args(
     local_port: u16,
     remote_port: u16,
 ) -> Result<Vec<String>, AppError> {
-    let clean_target = validate_ssh_target(ssh_target)?;
+    let (ssh_host, ssh_port) = parse_ssh_target(ssh_target)?;
     if local_port == 0 || remote_port == 0 {
         return Err(AppError::InvalidInput(
             "Tunnel local and remote ports must be non-zero".to_string(),
         ));
     }
-    Ok(vec![
+    let mut args = vec![
         "-N".to_string(),
         "-o".to_string(),
         "BatchMode=yes".to_string(),
@@ -433,10 +433,17 @@ pub fn build_ssh_tunnel_args(
         "ServerAliveCountMax=2".to_string(),
         "-o".to_string(),
         "TCPKeepAlive=yes".to_string(),
-        "-L".to_string(),
-        format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}"),
-        clean_target,
-    ])
+        "-o".to_string(),
+        "StrictHostKeyChecking=accept-new".to_string(),
+    ];
+    if let Some(port) = ssh_port {
+        args.push("-p".to_string());
+        args.push(port.to_string());
+    }
+    args.push("-L".to_string());
+    args.push(format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}"));
+    args.push(ssh_host);
+    Ok(args)
 }
 
 async fn run_ssh_command(
@@ -445,7 +452,7 @@ async fn run_ssh_command(
     connect_timeout_secs: u64,
     cancel: &CancellationToken,
 ) -> Result<(bool, String, String), AppError> {
-    let clean_target = validate_ssh_target(ssh_target)?;
+    let (ssh_host, ssh_port) = parse_ssh_target(ssh_target)?;
     if cancel.is_cancelled() {
         return Err(AppError::Message("Deploy cancelled by user".to_string()));
     }
@@ -462,12 +469,14 @@ async fn run_ssh_command(
         "ServerAliveCountMax=3",
         "-o",
         "StrictHostKeyChecking=accept-new",
-        &clean_target,
-        remote_command,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    ]);
+    if let Some(port) = ssh_port {
+        cmd.args(["-p", &port.to_string()]);
+    }
+    cmd.args([&ssh_host, remote_command])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     let mut wrap = TokioCommandWrap::from(cmd);
     wrap.wrap(KillOnDrop);
@@ -518,8 +527,13 @@ async fn run_ssh_command(
         Some(t) => t.await.unwrap_or_default(),
         None => String::new(),
     };
+    let final_stderr = if status.success() {
+        stderr
+    } else {
+        classify_ssh_error(&stderr, ssh_target)
+    };
 
-    Ok((status.success(), stdout, stderr))
+    Ok((status.success(), stdout, final_stderr))
 }
 
 pub async fn probe_remote_hf_cache_dir(
@@ -618,7 +632,7 @@ pub async fn pull_remote_docker_image<F>(
 where
     F: FnMut(Option<f64>, &str),
 {
-    let clean_target = validate_ssh_target(ssh_target)?;
+    let (clean_target, port) = parse_ssh_target(ssh_target)?;
     if cancel.is_cancelled() {
         return Err(AppError::Message("Deploy cancelled by user".to_string()));
     }
@@ -636,12 +650,14 @@ where
         "ServerAliveCountMax=3",
         "-o",
         "StrictHostKeyChecking=accept-new",
-        &clean_target,
-        &remote_cmd,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    ]);
+    if let Some(p) = port {
+        cmd.args(["-p", &p.to_string()]);
+    }
+    cmd.args([&clean_target, &remote_cmd])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     let mut wrap = TokioCommandWrap::from(cmd);
     wrap.wrap(KillOnDrop);
@@ -860,31 +876,58 @@ pub async fn launch_remote_docker_container(
     })
 }
 
-pub async fn open_ssh_tunnel(
+pub async fn open_ssh_tunnel_with_options(
     ssh_target: &str,
     local_port: u16,
     remote_port: u16,
+    keep_alive: bool,
     cancel: &CancellationToken,
 ) -> Result<Box<dyn TokioChildWrapper>, AppError> {
     if cancel.is_cancelled() {
         return Err(AppError::Message("Deploy cancelled by user".to_string()));
     }
     let args = build_ssh_tunnel_args(ssh_target, local_port, remote_port)?;
+    let log_path = crate::config::get_app_config_dir()
+        .join("local-models")
+        .join("logs")
+        .join(format!("tunnel-{local_port}.log"));
+    let stderr_stdio = if let Some(parent) = log_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&log_path)
+            .map(Stdio::from)
+            .unwrap_or_else(|_| Stdio::null())
+    } else {
+        Stdio::null()
+    };
+
     let mut cmd = tokio::process::Command::new("ssh");
     cmd.args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .stderr(stderr_stdio);
 
     let mut wrap = TokioCommandWrap::from(cmd);
-    wrap.wrap(KillOnDrop);
+    if !keep_alive {
+        wrap.wrap(KillOnDrop);
+    }
     #[cfg(unix)]
     wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
     #[cfg(windows)]
     {
         let mut flags = process_wrap::tokio::CreationFlags(Default::default());
-        flags.0 .0 = 0x08000000;
-        wrap.wrap(flags).wrap(process_wrap::tokio::JobObject);
+        flags.0 .0 = if keep_alive {
+            0x08000000 | 0x00000200
+        } else {
+            0x08000000
+        };
+        wrap.wrap(flags);
+        if !keep_alive {
+            wrap.wrap(process_wrap::tokio::JobObject);
+        }
     }
 
     let mut child = wrap
@@ -897,11 +940,8 @@ pub async fn open_ssh_tunnel(
             return Err(AppError::Message("Deploy cancelled by user".to_string()));
         }
         if let Ok(Some(status)) = child.try_wait() {
-            let mut err_buf = Vec::new();
-            if let Some(mut stderr) = child.inner_mut().stderr.take() {
-                let _ = stderr.read_to_end(&mut err_buf).await;
-            }
-            let detail = String::from_utf8_lossy(&err_buf).trim().to_string();
+            let raw = std::fs::read_to_string(&log_path).unwrap_or_default();
+            let detail = truncate_tail_utf8(raw.trim(), 600);
             return Err(AppError::Message(if detail.is_empty() {
                 format!("SSH tunnel exited prematurely with status {status}")
             } else {
@@ -930,6 +970,16 @@ pub async fn open_ssh_tunnel(
     Err(AppError::Message(format!(
         "Timed out waiting for SSH loopback tunnel on 127.0.0.1:{local_port}"
     )))
+}
+
+#[cfg(test)]
+pub async fn open_ssh_tunnel(
+    ssh_target: &str,
+    local_port: u16,
+    remote_port: u16,
+    cancel: &CancellationToken,
+) -> Result<Box<dyn TokioChildWrapper>, AppError> {
+    open_ssh_tunnel_with_options(ssh_target, local_port, remote_port, false, cancel).await
 }
 
 pub async fn start_remote_managed_container(

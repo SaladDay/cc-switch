@@ -87,6 +87,7 @@ pub fn claude_floor_top(key: &str) -> bool {
 pub const CLAUDE_EXCLUSIVE_ENV: &[&str] = &[
     // AtlasCloud、Soshow 等不接受实验性 beta 头。
     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
     // DeepSeek 等严格校验工具 schema，带着 Artifact 工具每个请求都 400。
     "CLAUDE_CODE_DISABLE_ARTIFACT",
     // 第三方地址下默认关闭，只有上游转发 tool_reference 块时才能打开。

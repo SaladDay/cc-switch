@@ -12,6 +12,7 @@ interface ParetoChartProps {
   models: DiscoverModel[];
   selectedModelId?: string | null;
   hoveredModelId: string | null;
+  hideEmpty?: boolean;
   onHoverModel: (modelId: string | null) => void;
   onSelectModel: (model: DiscoverModel) => void;
 }
@@ -55,6 +56,7 @@ export function ParetoChart({
   models,
   selectedModelId,
   hoveredModelId,
+  hideEmpty = false,
   onHoverModel,
   onSelectModel,
 }: ParetoChartProps) {
@@ -67,6 +69,7 @@ export function ParetoChart({
   );
 
   if (geometry.points.length === 0) {
+    if (hideEmpty) return null;
     return (
       <div className="px-4 py-10 text-center text-body text-fg-2">
         {t("localModels.discover.empty")}

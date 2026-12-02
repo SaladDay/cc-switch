@@ -162,7 +162,7 @@ fn detect_tool_binary(engine: LocalEngine, bin: &str, version_arg: &str) -> Engi
 
     EngineAvailabilityDto {
         engine,
-        installed: path_opt.is_some(),
+        installed: version.is_some(),
         running: false,
         version,
         executable_path: path_opt,
@@ -367,7 +367,7 @@ fn infer_nvidia_sku_id(gpus: &[GpuDescriptorDto]) -> Option<String> {
     } else if lower.contains("4090") {
         Some("nvidia-rtx-4090-24g".to_string())
     } else if lower.contains("a100") && first.total_vram_gb >= 75.0 {
-        Some("nvidia-a100-80g".to_string())
+        Some("nvidia-a100-sxm4-80g".to_string())
     } else {
         None
     }
@@ -407,19 +407,45 @@ pub fn probe_local_device() -> DeviceNodeDto {
             .unwrap_or(16 * 1024 * 1024 * 1024);
         let total_gb = ((bytes as f64) / (1024.0 * 1024.0 * 1024.0) * 10.0).round() / 10.0;
         let pool_gb = ((total_gb * 0.75) * 10.0).round() / 10.0;
-        let bw = infer_apple_bandwidth_gbps(&chip, total_gb);
-        let matched_sku_id = infer_apple_sku_id(&chip, total_gb);
-        let mlx = detect_mlx_engine();
+        let is_apple_silicon =
+            cfg!(target_arch = "aarch64") || chip.to_ascii_lowercase().contains("apple");
+        let (vendor, bw, matched_sku_id, gpus, mlx) = if is_apple_silicon {
+            (
+                HardwareVendor::Apple,
+                infer_apple_bandwidth_gbps(&chip, total_gb),
+                infer_apple_sku_id(&chip, total_gb),
+                vec![GpuDescriptorDto {
+                    index: 0,
+                    name: format!("{chip} Metal"),
+                    total_vram_gb: pool_gb,
+                    free_vram_gb: pool_gb,
+                    in_use_by_external: false,
+                    gpu_uuid: None,
+                    driver_version: None,
+                }],
+                detect_mlx_engine(),
+            )
+        } else {
+            (
+                HardwareVendor::Cpu,
+                40.0,
+                None,
+                Vec::new(),
+                EngineAvailabilityDto {
+                    engine: LocalEngine::Mlx,
+                    installed: false,
+                    running: false,
+                    version: None,
+                    executable_path: None,
+                },
+            )
+        };
 
         DeviceNodeDto {
             device_id: "local".to_string(),
             display_name: format!("{chip} · {:.0} GB", total_gb),
             kind: DeviceKind::Local,
-            vendor: if chip.to_ascii_lowercase().contains("apple") {
-                HardwareVendor::Apple
-            } else {
-                HardwareVendor::Cpu
-            },
+            vendor,
             os_family: OsFamily::Macos,
             matched_sku_id,
             ssh_target: None,
@@ -429,15 +455,7 @@ pub fn probe_local_device() -> DeviceNodeDto {
             memory_pool_gb: pool_gb,
             total_memory_gb: total_gb,
             memory_bandwidth_gbps: bw,
-            gpus: vec![GpuDescriptorDto {
-                index: 0,
-                name: format!("{chip} Metal"),
-                total_vram_gb: pool_gb,
-                free_vram_gb: pool_gb,
-                in_use_by_external: false,
-                gpu_uuid: None,
-                driver_version: None,
-            }],
+            gpus,
             engines: vec![ollama, mlx, llama_cpp],
         }
     }
@@ -607,7 +625,7 @@ fn detect_non_nvidia_vendor() -> HardwareVendor {
             &[
                 "-NoProfile",
                 "-Command",
-                "(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join '`n'",
+                r#"(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join "`n""#,
             ],
         ) {
             let lower = raw.to_ascii_lowercase();
@@ -622,6 +640,47 @@ fn detect_non_nvidia_vendor() -> HardwareVendor {
     HardwareVendor::Cpu
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn local_has_vulkan_runtime() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::FreeLibrary;
+        use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
+
+        let wide: Vec<u16> = "vulkan-1.dll\0".encode_utf16().collect();
+        let handle = unsafe { LoadLibraryW(wide.as_ptr()) };
+        if !handle.is_null() {
+            unsafe {
+                FreeLibrary(handle);
+            }
+            return true;
+        }
+        false
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let handle = unsafe { libc::dlopen(c"libvulkan.so.1".as_ptr(), libc::RTLD_LAZY) };
+        if !handle.is_null() {
+            unsafe {
+                libc::dlclose(handle);
+            }
+            return true;
+        }
+        [
+            "/usr/lib/x86_64-linux-gnu/libvulkan.so.1",
+            "/usr/lib/aarch64-linux-gnu/libvulkan.so.1",
+            "/usr/lib/libvulkan.so.1",
+            "/usr/lib64/libvulkan.so.1",
+        ]
+        .iter()
+        .any(|p| std::path::Path::new(p).exists())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        false
+    }
+}
+
 pub fn local_has_gpu_accel() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -632,21 +691,21 @@ pub fn local_has_gpu_accel() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         let nvidia = run_command_stdout("nvidia-smi", &["-L"]).is_some();
-        nvidia
+        let has_hw = nvidia
             || matches!(
                 detect_non_nvidia_vendor(),
                 HardwareVendor::Amd | HardwareVendor::Intel
-            )
+            );
+        has_hw && local_has_vulkan_runtime()
     }
 }
 
-pub fn validate_ssh_target(raw: &str) -> Result<String, AppError> {
-    let target = raw.trim();
-    if target.is_empty()
-        || target.starts_with('-')
-        || target.len() > 128
-        || target.chars().any(|c| {
-            c.is_whitespace()
+pub fn parse_ssh_target(raw: &str) -> Result<(String, Option<u16>), AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 256
+        || trimmed.chars().any(|c| {
+            c.is_control()
                 || matches!(
                     c,
                     ';' | '&' | '|' | '$' | '`' | '>' | '<' | '(' | ')' | '\\' | '"' | '\''
@@ -654,10 +713,217 @@ pub fn validate_ssh_target(raw: &str) -> Result<String, AppError> {
         })
     {
         return Err(AppError::InvalidInput(
+            "Invalid SSH target format; expected host, user@host, or ssh user@host -p port"
+                .to_string(),
+        ));
+    }
+
+    let normalized_uri = trimmed
+        .strip_prefix("ssh://")
+        .or_else(|| trimmed.strip_prefix("SSH://"));
+    let body = if let Some(rest) = normalized_uri {
+        rest.trim_end_matches('/').to_string()
+    } else {
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        if tokens.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Invalid SSH target format; expected host or user@host".to_string(),
+            ));
+        }
+        let iter_tokens = if tokens[0].eq_ignore_ascii_case("ssh") {
+            &tokens[1..]
+        } else {
+            &tokens[..]
+        };
+        let mut port_from_flag: Option<u16> = None;
+        let mut host_token: Option<&str> = None;
+        let mut idx = 0;
+        while idx < iter_tokens.len() {
+            let tok = iter_tokens[idx];
+            if tok == "-p" {
+                idx += 1;
+                let Some(port_str) = iter_tokens.get(idx) else {
+                    return Err(AppError::InvalidInput(
+                        "Missing SSH port number after -p".to_string(),
+                    ));
+                };
+                let parsed: u16 = port_str.parse().ok().filter(|&p| p > 0).ok_or_else(|| {
+                    AppError::InvalidInput(format!("Invalid SSH port '{port_str}'"))
+                })?;
+                port_from_flag = Some(parsed);
+            } else if let Some(port_str) = tok.strip_prefix("-p") {
+                let parsed: u16 = port_str.parse().ok().filter(|&p| p > 0).ok_or_else(|| {
+                    AppError::InvalidInput(format!("Invalid SSH port '{port_str}'"))
+                })?;
+                port_from_flag = Some(parsed);
+            } else if tok.starts_with('-') {
+                return Err(AppError::InvalidInput(format!(
+                    "Unsupported SSH option '{tok}'; paste user@host or ssh user@host -p port"
+                )));
+            } else if host_token.is_none() {
+                host_token = Some(tok);
+            } else {
+                return Err(AppError::InvalidInput(
+                    "Invalid SSH target format; expected a single host or user@host".to_string(),
+                ));
+            }
+            idx += 1;
+        }
+        let host = host_token.ok_or_else(|| {
+            AppError::InvalidInput(
+                "Invalid SSH target format; expected host or user@host".to_string(),
+            )
+        })?;
+        if let Some(p) = port_from_flag {
+            return parse_host_and_optional_port(host, Some(p));
+        }
+        host.to_string()
+    };
+
+    parse_host_and_optional_port(&body, None)
+}
+
+fn parse_host_and_optional_port(
+    raw_host: &str,
+    explicit_port: Option<u16>,
+) -> Result<(String, Option<u16>), AppError> {
+    let host_str = raw_host.trim();
+    if host_str.is_empty()
+        || host_str.starts_with('-')
+        || host_str.len() > 128
+        || host_str.chars().any(char::is_whitespace)
+    {
+        return Err(AppError::InvalidInput(
             "Invalid SSH target format; expected host or user@host".to_string(),
         ));
     }
-    Ok(target.to_string())
+
+    let (user_prefix, addr_part) = match host_str.split_once('@') {
+        Some((user, addr)) if !user.is_empty() && !addr.is_empty() => (Some(user), addr),
+        Some(_) => {
+            return Err(AppError::InvalidInput(
+                "Invalid SSH target format; empty username or hostname".to_string(),
+            ));
+        }
+        None => (None, host_str),
+    };
+
+    let (clean_addr, parsed_port) = if let Some(bracket_rest) = addr_part.strip_prefix('[') {
+        let Some((inside, after)) = bracket_rest.split_once(']') else {
+            return Err(AppError::InvalidInput(
+                "Invalid bracketed IPv6 SSH host".to_string(),
+            ));
+        };
+        if inside.is_empty() {
+            return Err(AppError::InvalidInput("Empty SSH host".to_string()));
+        }
+        let port = if let Some(p_str) = after.strip_prefix(':') {
+            Some(
+                p_str
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|&p| p > 0)
+                    .ok_or_else(|| AppError::InvalidInput(format!("Invalid SSH port '{p_str}'")))?,
+            )
+        } else if after.is_empty() {
+            None
+        } else {
+            return Err(AppError::InvalidInput(format!(
+                "Invalid SSH target suffix '{after}'"
+            )));
+        };
+        (inside, port)
+    } else if addr_part.matches(':').count() == 1 {
+        if let Some((host, p_str)) = addr_part.split_once(':') {
+            if host.is_empty() {
+                return Err(AppError::InvalidInput("Empty SSH host".to_string()));
+            }
+            let port = p_str
+                .parse::<u16>()
+                .ok()
+                .filter(|&p| p > 0)
+                .ok_or_else(|| AppError::InvalidInput(format!("Invalid SSH port '{p_str}'")))?;
+            (host, Some(port))
+        } else {
+            (addr_part, None)
+        }
+    } else {
+        (addr_part, None)
+    };
+
+    if clean_addr.is_empty() || clean_addr.starts_with('-') {
+        return Err(AppError::InvalidInput(
+            "Invalid SSH target format; expected host or user@host".to_string(),
+        ));
+    }
+
+    let final_target = match user_prefix {
+        Some(user) => format!("{user}@{clean_addr}"),
+        None => clean_addr.to_string(),
+    };
+    Ok((final_target, explicit_port.or(parsed_port)))
+}
+
+pub fn validate_ssh_target(raw: &str) -> Result<String, AppError> {
+    let (target, port) = parse_ssh_target(raw)?;
+    Ok(match port {
+        Some(p) => {
+            if let Some((user, host)) = target.split_once('@') {
+                if host.contains(':') {
+                    format!("{user}@[{host}]:{p}")
+                } else {
+                    format!("{target}:{p}")
+                }
+            } else if target.contains(':') {
+                format!("[{target}]:{p}")
+            } else {
+                format!("{target}:{p}")
+            }
+        }
+        None => target,
+    })
+}
+
+pub fn classify_ssh_error(raw: &str, target: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("permission denied") || lower.contains("publickey") {
+        format!(
+            "SSH authentication failed for {target}: CC Switch connects non-interactively using SSH keys; configure key login (ssh-copy-id) or ~/.ssh/config."
+        )
+    } else if lower.contains("remote host identification has changed") {
+        let host = target
+            .split('@')
+            .next_back()
+            .unwrap_or(target)
+            .split(':')
+            .next()
+            .unwrap_or(target);
+        format!(
+            "SSH host key changed for {target}. If the server was rebuilt, run: ssh-keygen -R {host}"
+        )
+    } else if lower.contains("host key verification failed") {
+        format!(
+            "SSH host key verification failed for {target}. Connect once in a terminal to accept the fingerprint."
+        )
+    } else if lower.contains("os error 2")
+        || lower.contains("program not found")
+        || (lower.contains("ssh") && lower.contains("not found"))
+    {
+        "OpenSSH client ('ssh') was not found on PATH. Install OpenSSH Client and try again."
+            .to_string()
+    } else if lower.contains("timed out") || lower.contains("operation timed out") {
+        format!("SSH connection to {target} timed out. Check the host IP, port, VPN, or firewall.")
+    } else if lower.contains("connection refused") {
+        format!(
+            "SSH connection to {target} was refused. Verify sshd is running and check the SSH port."
+        )
+    } else if lower.contains("could not resolve hostname")
+        || lower.contains("nodename nor servname")
+    {
+        format!("Could not resolve SSH host '{target}'. Check the hostname or ~/.ssh/config alias.")
+    } else {
+        raw.trim().to_string()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -692,6 +958,7 @@ pub fn probe_ssh_device_snapshot(
     target: &str,
     display_name_override: Option<&str>,
 ) -> Result<SshProbeSnapshot, AppError> {
+    let (ssh_host, ssh_port) = parse_ssh_target(target)?;
     let clean_target = validate_ssh_target(target)?;
     let script = concat!(
         "uname -s; ",
@@ -728,20 +995,22 @@ pub fn probe_ssh_device_snapshot(
         "ConnectTimeout=5",
         "-o",
         "StrictHostKeyChecking=accept-new",
-        &clean_target,
-        &remote_sh,
     ]);
+    if let Some(port) = ssh_port {
+        cmd.args(["-p", &port.to_string()]);
+    }
+    cmd.args([&ssh_host, &remote_sh]);
     apply_no_window(&mut cmd);
     let output = cmd
         .output()
-        .map_err(|e| AppError::Message(format!("Failed to execute ssh: {e}")))?;
+        .map_err(|e| AppError::Message(classify_ssh_error(&e.to_string(), &clean_target)))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(AppError::Message(if stderr.is_empty() {
             format!("SSH connection to {clean_target} failed")
         } else {
-            stderr
+            classify_ssh_error(&stderr, &clean_target)
         }));
     }
 

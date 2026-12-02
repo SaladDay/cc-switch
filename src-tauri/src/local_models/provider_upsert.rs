@@ -103,15 +103,22 @@ pub fn build_local_provider_payload(
 
     let settings_config = match app {
         AppType::Claude => {
+            let auto_compact = ((effective_ctx.get() as f64) * 0.85).round() as u64;
             meta.api_format = Some("openai_chat".to_string());
             json!({
                 "env": {
                     "ANTHROPIC_AUTH_TOKEN": "ccs-local",
                     "ANTHROPIC_BASE_URL": base_root,
                     "ANTHROPIC_MODEL": model,
+                    "ANTHROPIC_SMALL_FAST_MODEL": model,
                     "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
                     "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
-                    "ANTHROPIC_DEFAULT_HAIKU_MODEL": model
+                    "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": effective_ctx.get().to_string(),
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": auto_compact.to_string(),
+                    "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
+                    "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
                 }
             })
         }
@@ -146,7 +153,16 @@ pub fn build_local_provider_payload(
                 "auth": {
                     "OPENAI_API_KEY": "ccs-local"
                 },
-                "config": config_toml
+                "config": config_toml,
+                "modelCatalog": {
+                    "models": [
+                        {
+                            "model": model,
+                            "displayName": service.display_name,
+                            "contextWindow": effective_ctx.get()
+                        }
+                    ]
+                }
             })
         }
         AppType::OpenCode => {
@@ -198,7 +214,7 @@ fn deterministic_local_provider_id(source_id: &str) -> String {
     format!("local-{slug}")
 }
 
-fn upsert_and_activate_app(
+async fn upsert_and_activate_app(
     state: &AppState,
     bindable: BindableAppId,
     service: &LocalServiceDto,
@@ -255,11 +271,38 @@ fn upsert_and_activate_app(
         }
         provider.meta = Some(meta);
 
-        ProviderService::add(state, app.clone(), provider, is_additive)?;
+        ProviderService::add(state, app.clone(), provider, false)?;
         candidate_id
     };
 
-    ProviderService::switch(state, app, &provider_id)?;
+    if is_additive {
+        ProviderService::switch(state, app, &provider_id)?;
+        if bindable == BindableAppId::Opencode {
+            if let Ok(model) = ServedName::parse(&service.served_name) {
+                if let Err(err) = crate::opencode_config::set_default_model(&format!(
+                    "{provider_id}/{}",
+                    model.as_str()
+                )) {
+                    log::warn!("[local_models] Failed to set OpenCode default model: {err}");
+                }
+            }
+        }
+    } else {
+        let mode = crate::mode::current::mode_state(&app);
+        let res = if mode.is_proxy() {
+            crate::mode::controller::set_route(state, &app, &provider_id)
+                .await
+                .map(|_| ())
+        } else {
+            crate::mode::controller::enter_with_route(state, &app, false, Some(&provider_id)).await
+        };
+        res.map_err(|err| {
+            AppError::Message(format!(
+                "Failed activating CC Switch local proxy for {}: {err}",
+                bindable.as_str()
+            ))
+        })?;
+    }
 
     Ok(ActiveBindingDto {
         app_type: bindable,
@@ -268,7 +311,93 @@ fn upsert_and_activate_app(
     })
 }
 
-pub fn apply_bindings_for_service(
+fn is_active_local_row(
+    db: &crate::database::Database,
+    row: &crate::database::LocalSourceBindingRow,
+) -> bool {
+    let Some(bindable) = BindableAppId::from_app_str(&row.app_type) else {
+        return false;
+    };
+    match bindable {
+        BindableAppId::Opencode => row.live_config_managed.unwrap_or(true),
+        BindableAppId::Claude | BindableAppId::Codex => {
+            let app = bindable.to_app_type();
+            let in_use =
+                crate::mode::current::provider_for(db, &app, crate::mode::current::Purpose::InUse)
+                    .ok()
+                    .flatten();
+            in_use.as_deref() == Some(row.provider_id.as_str())
+        }
+        BindableAppId::Gemini => false,
+    }
+}
+
+async fn unbind_proxy_app_from_local_provider(
+    state: &AppState,
+    app: &AppType,
+    local_provider_id: &str,
+) -> Result<Option<String>, AppError> {
+    let in_use =
+        crate::mode::current::provider_for(&state.db, app, crate::mode::current::Purpose::InUse)?;
+    let direct = crate::mode::current::direct_provider(&state.db, app)?;
+    let direct_is_non_local = direct.as_ref().is_some_and(|p| {
+        p.meta
+            .as_ref()
+            .and_then(|m| m.local_source.as_ref())
+            .is_none()
+    });
+    let in_use_matches = in_use.as_deref() == Some(local_provider_id)
+        || direct.as_ref().is_some_and(|p| p.id == local_provider_id);
+    if !in_use_matches {
+        return Ok(None);
+    }
+
+    let is_proxy = crate::mode::current::is_proxy(app);
+    if direct_is_non_local {
+        if is_proxy {
+            crate::mode::controller::exit(state, app)
+                .await
+                .map_err(|e| {
+                    AppError::Message(format!("Failed exiting proxy for {}: {e}", app.as_str()))
+                })?;
+        } else if let Some(d) = direct {
+            ProviderService::switch(state, app.clone(), &d.id)?;
+        }
+        return Ok(None);
+    }
+
+    let providers = state.db.get_all_providers(app.as_str())?;
+    let fallback_id = providers
+        .iter()
+        .find(|(id, p)| {
+            id.as_str() != local_provider_id
+                && p.meta
+                    .as_ref()
+                    .and_then(|m| m.local_source.as_ref())
+                    .is_none()
+        })
+        .map(|(id, _)| id.clone());
+
+    if is_proxy {
+        crate::mode::controller::exit(state, app)
+            .await
+            .map_err(|e| {
+                AppError::Message(format!("Failed exiting proxy for {}: {e}", app.as_str()))
+            })?;
+    }
+
+    if let Some(fid) = fallback_id {
+        ProviderService::switch(state, app.clone(), &fid)?;
+        return Ok(None);
+    }
+
+    Ok(Some(format!(
+        "{} has no other provider to switch back to; exited local proxy routing",
+        app.as_str()
+    )))
+}
+
+pub async fn apply_bindings_for_service(
     state: &AppState,
     service: &LocalServiceDto,
     target_apps: &[BindableAppId],
@@ -288,14 +417,14 @@ pub fn apply_bindings_for_service(
         .db
         .list_active_local_source_bindings()?
         .into_iter()
-        .filter(|b| b.source_id == service.source_id)
+        .filter(|b| b.source_id == service.source_id && is_active_local_row(&state.db, b))
         .collect();
 
     let mut active_bindings = Vec::new();
     let mut warnings = Vec::new();
 
     for bindable in deduped_apps {
-        let bound = upsert_and_activate_app(state, bindable, service, effective_ctx)?;
+        let bound = upsert_and_activate_app(state, bindable, service, effective_ctx).await?;
         active_bindings.push(bound);
     }
 
@@ -313,65 +442,165 @@ pub fn apply_bindings_for_service(
         );
         if is_additive {
             ProviderService::remove_from_live_config(state, app, &old.provider_id)?;
-        } else if old.is_current {
-            let providers = state.db.get_all_providers(old_bindable.as_str())?;
-            if let Some((fallback_id, _)) = providers.iter().find(|(id, p)| {
-                id.as_str() != old.provider_id
-                    && p.meta
-                        .as_ref()
-                        .and_then(|m| m.local_source.as_ref())
-                        .is_none()
-            }) {
-                ProviderService::switch(state, app, fallback_id)?;
-            } else {
-                warnings.push(format!(
-                    "{} has no other provider to switch back to; kept active",
-                    old_bindable.as_str()
-                ));
-                active_bindings.push(ActiveBindingDto {
-                    app_type: old_bindable,
-                    provider_id: old.provider_id,
-                    is_current: true,
-                });
-            }
+        } else if let Some(warn) =
+            unbind_proxy_app_from_local_provider(state, &app, &old.provider_id).await?
+        {
+            warnings.push(warn);
         }
     }
 
     Ok((active_bindings, warnings))
 }
 
-pub async fn ensure_local_proxy_takeover(
+pub async fn unbind_and_cleanup_source(
     state: &AppState,
-    bound_tools: &[ActiveBindingDto],
-    warnings: &mut Vec<String>,
-) {
-    for binding in bound_tools {
-        if !matches!(
-            binding.app_type,
-            BindableAppId::Claude | BindableAppId::Codex
-        ) {
+    source_id: &str,
+    delete_db_rows: bool,
+) -> Result<Vec<String>, AppError> {
+    let rows: Vec<_> = state
+        .db
+        .list_active_local_source_bindings()?
+        .into_iter()
+        .filter(|b| b.source_id == source_id)
+        .collect();
+    let mut warnings = Vec::new();
+
+    for row in rows {
+        let Some(bindable) = BindableAppId::from_app_str(&row.app_type) else {
+            continue;
+        };
+        let app = bindable.to_app_type();
+        let is_additive = matches!(
+            local_bind_capability(&app),
+            LocalBindCapability::Supported { is_additive: true }
+        );
+        if is_additive {
+            if is_active_local_row(&state.db, &row) {
+                if let Err(err) =
+                    ProviderService::remove_from_live_config(state, app.clone(), &row.provider_id)
+                {
+                    warnings.push(format!(
+                        "Failed removing {} live entry '{}': {err}",
+                        app.as_str(),
+                        row.provider_id
+                    ));
+                }
+            }
+            if delete_db_rows {
+                if let Err(err) = ProviderService::delete(state, app.clone(), &row.provider_id) {
+                    warnings.push(format!(
+                        "Failed deleting DB provider '{}' for {}: {err}",
+                        row.provider_id,
+                        app.as_str()
+                    ));
+                }
+            }
             continue;
         }
-        let app = binding.app_type.to_app_type();
-        let mode = crate::mode::current::mode_state(&app);
-        let res = if mode.is_proxy() {
-            crate::mode::controller::set_route(state, &app, &binding.provider_id)
-                .await
-                .map(|_| ())
-        } else {
-            crate::mode::controller::enter_with_route(
-                state,
-                &app,
-                false,
-                Some(&binding.provider_id),
-            )
-            .await
-        };
-        if let Err(err) = res {
-            warnings.push(format!(
-                "{} connected, but enabling CC Switch proxy takeover failed: {err}",
-                binding.app_type.as_str()
-            ));
+
+        let has_other_provider = state
+            .db
+            .get_all_providers(app.as_str())
+            .map(|all| all.keys().any(|id| id.as_str() != row.provider_id))
+            .unwrap_or(false);
+
+        if delete_db_rows && !has_other_provider {
+            if crate::mode::stack::is_member(&app, &row.provider_id).unwrap_or(false) {
+                if let Err(err) =
+                    crate::mode::controller::set_stack_member(state, &app, &row.provider_id, false)
+                        .await
+                {
+                    warnings.push(format!(
+                        "Failed removing {} stack member '{}': {}",
+                        app.as_str(),
+                        row.provider_id,
+                        err.message
+                    ));
+                }
+            }
+            let _ = crate::settings::set_current_provider(&app, None);
+            if let Err(err) = state.db.delete_provider(app.as_str(), &row.provider_id) {
+                warnings.push(format!(
+                    "Failed deleting DB provider '{}' for {}: {err}",
+                    row.provider_id,
+                    app.as_str()
+                ));
+            }
+            if crate::mode::current::is_proxy(&app) {
+                if let Err(err) = crate::mode::controller::exit(state, &app).await {
+                    warnings.push(format!("Failed exiting proxy for {}: {err}", app.as_str()));
+                }
+            }
+            continue;
+        }
+
+        if is_active_local_row(&state.db, &row) {
+            match unbind_proxy_app_from_local_provider(state, &app, &row.provider_id).await {
+                Ok(Some(w)) => warnings.push(w),
+                Ok(None) => {}
+                Err(err) => warnings.push(err.to_string()),
+            }
+        }
+        if delete_db_rows
+            && !crate::mode::current::is_referenced(&state.db, &app, &row.provider_id)
+                .unwrap_or(true)
+        {
+            if let Err(err) = ProviderService::delete(state, app.clone(), &row.provider_id) {
+                warnings.push(format!(
+                    "Failed deleting DB provider '{}' for {}: {err}",
+                    row.provider_id,
+                    app.as_str()
+                ));
+            }
         }
     }
+
+    Ok(warnings)
+}
+
+pub async fn sync_bound_provider_endpoints(
+    state: &AppState,
+    service: &LocalServiceDto,
+) -> Result<(), AppError> {
+    let effective_ctx = ContextTokens::new(service.effective_context.max(ContextTokens::K64.get()))
+        .unwrap_or(ContextTokens::K64);
+    let rows: Vec<_> = state
+        .db
+        .list_active_local_source_bindings()?
+        .into_iter()
+        .filter(|b| b.source_id == service.source_id)
+        .collect();
+
+    for row in rows {
+        let Some(bindable) = BindableAppId::from_app_str(&row.app_type) else {
+            continue;
+        };
+        let app = bindable.to_app_type();
+        let Ok(Some(mut provider)) = state.db.get_provider_by_id(&row.provider_id, app.as_str())
+        else {
+            continue;
+        };
+        let (settings_config, local_meta) =
+            build_local_provider_payload(&app, service, effective_ctx)?;
+        provider.settings_config = settings_config;
+        provider.website_url = Some(service.endpoint_url.clone());
+        let mut merged = provider.meta.unwrap_or_default();
+        merged.local_source = local_meta.local_source;
+        if matches!(bindable, BindableAppId::Claude | BindableAppId::Codex) {
+            merged.api_format = local_meta.api_format;
+        }
+        provider.meta = Some(merged);
+
+        ProviderService::update(state, app.clone(), Some(&row.provider_id), provider)?;
+        if bindable == BindableAppId::Opencode && row.live_config_managed.unwrap_or(true) {
+            ProviderService::switch(state, app, &row.provider_id)?;
+        } else if matches!(bindable, BindableAppId::Claude | BindableAppId::Codex)
+            && is_active_local_row(&state.db, &row)
+            && crate::mode::current::is_proxy(&app)
+        {
+            let _ = crate::mode::controller::set_route(state, &app, &row.provider_id).await;
+        }
+    }
+
+    Ok(())
 }

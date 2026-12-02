@@ -5337,6 +5337,14 @@
       "vllm": "vLLM",
       "sglang": "SGLang"
     },
+    "engineDesc": {
+      "ollama": "Popular local model runner",
+      "mlx": "Native Apple Silicon acceleration on macOS",
+      "llama_cpp": "Zero-config portable engine, auto-installed for you",
+      "lm_studio": "Desktop GUI local model runner",
+      "vllm": "High-throughput vLLM container engine for remote GPUs",
+      "sglang": "High-speed SGLang container engine for remote GPUs"
+    },
     "actions": {
       "refresh": "Refresh",
       "install": "Install",
@@ -5344,6 +5352,7 @@
       "useModel": "Use model",
       "bindTools": "Connect tools",
       "start": "Start",
+      "reconnectTunnel": "Reconnect tunnel",
       "stop": "Stop",
       "remove": "Remove",
       "details": "Details"
@@ -5366,15 +5375,21 @@
       "title": "Discover Models",
       "fitsTitle": "Compatible Models",
       "moreButton": "More models",
-      "empty": "No models fit this device's memory. Try switching devices or browsing all models.",
+      "empty": "No models fit this device's memory. Try switching devices, adding an SSH GPU machine, or browsing all models.",
+      "detectedMemory": "Detected available memory: {{gb}} GB",
       "moreCount": "All {{count}} models",
       "scoreMetric": "Coding {{score}}",
       "speedMetric": "~{{speed}} tok/s",
-      "memoryMetric": "~{{gb}} GB"
+      "memoryMetric": "~{{gb}} GB memory",
+      "vramMetric": "~{{gb}} GB VRAM"
     },
     "install": {
       "engineLabel": "Choose runtime",
       "autoInstallEngine": "Auto-installs {{engine}}",
+      "requiresManualEngine": "Install {{engine}} first",
+      "requiresManualEngineHint": "Install {{engine}} on this computer first, or switch to llama.cpp which is set up automatically.",
+      "noFitDisabledHint": "Not enough available memory or VRAM on this device for this model.",
+      "memoryBudget": "Needs ~{{needed}} GB / {{available}} GB available",
       "sshContainerHint": "Starts in an isolated GPU container on your SSH machine and connects via a local tunnel.",
       "sshRemoteHint": "Deploys on your SSH machine and connects via a local tunnel.",
       "bindAfterInstall": "Connect to tools automatically",
@@ -5391,12 +5406,19 @@
       "stageReady": "Ready to use",
       "stageFailed": "Deployment failed",
       "stageCancelled": "Deployment cancelled",
-      "cancel": "Cancel deploy"
+      "cancel": "Cancel deploy",
+      "retry": "Retry",
+      "autoBoundLabel": "Automatically connected to",
+      "viewMyModels": "View My Models",
+      "viewProgress": "View progress",
+      "backgroundReadyToast": "Model deployment finished and is ready to use"
     },
     "detail": {
       "engine": "Runtime",
       "status": "Status",
+      "contextWindow": "Context window",
       "diskSize": "Model size",
+      "boundTools": "Connected tools",
       "advanced": "Advanced connection info",
       "endpoint": "Endpoint URL",
       "servedName": "Model identifier",
@@ -5404,17 +5426,25 @@
       "gpuIndices": "Assigned GPUs",
       "externalGpuInUse": "External GPU activity"
     },
+    "test": {
+      "sectionTitle": "Quick health test",
+      "button": "Test model",
+      "success": "Replied in {{ms}} ms",
+      "failed": "Model test failed"
+    },
     "more": {
       "title": "All Models",
       "searchPlaceholder": "Search models...",
       "filterAll": "All",
-      "filterFitOnly": "Fits my device"
+      "filterFitOnly": "Fits my device",
+      "memoryNeededVsAvailable": "Needs ~{{needed}} GB / {{available}} GB available"
     },
     "bind": {
       "title": "Connect {{name}} to Tools",
       "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
       "confirm": "Apply connections",
       "success": "Connected local model to selected tools",
+      "unboundSuccess": "Disconnected local model from all tools",
       "unsupported": "Not yet supported",
       "proxyAutoEnableNotice": "Routes through CC Switch local proxy for protocol translation and KV cache preservation."
     },
@@ -5422,8 +5452,14 @@
       "addButton": "Add SSH machine",
       "badge": "SSH",
       "remove": "Remove SSH machine",
+      "removeConfirmTitle": "Remove {{name}}?",
+      "removeConfirmMessage": "This removes the SSH machine from your device list. Existing remote models remain accessible until removed separately.",
+      "removed": "Removed SSH machine",
       "dialogTitle": "Add SSH Machine",
       "targetLabel": "SSH target",
+      "targetPlaceholder": "ssh user@gpu-server -p 2222 or user@gpu-server:2222",
+      "targetHint": "Supports user@host, user@host:port, ssh://, or pasting an ssh command directly.",
+      "unreachableBanner": "Unable to reach this SSH machine. Check network or SSH key access and refresh.",
       "nameLabel": "Display name (optional)",
       "namePlaceholder": "Lab GPU server",
       "probe": "Test connection",
@@ -5436,6 +5472,10 @@
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace mirror endpoint",
       "hfEndpointPlaceholder": "https://hf-mirror.com"
+    },
+    "errors": {
+      "loadFailed": "Failed to load local models",
+      "serviceNotFound": "Could not find this model service after refresh"
     },
     "remove": {
       "title": "Remove {{name}}",

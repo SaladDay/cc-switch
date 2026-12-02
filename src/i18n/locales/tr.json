@@ -5337,6 +5337,14 @@
       "vllm": "vLLM",
       "sglang": "SGLang"
     },
+    "engineDesc": {
+      "ollama": "Popüler yerel model çalıştırıcısı",
+      "mlx": "macOS Apple Silicon için yerel hızlandırma",
+      "llama_cpp": "Ayar gerektirmeyen taşınabilir motor, otomatik kurulur",
+      "lm_studio": "Masaüstü arayüzlü yerel model çalıştırıcısı",
+      "vllm": "Uzak GPU kapsayıcıları için yüksek verimli motor",
+      "sglang": "Uzak GPU kapsayıcıları için yüksek hızlı SGLang motoru"
+    },
     "actions": {
       "refresh": "Yenile",
       "install": "Kur",
@@ -5344,6 +5352,7 @@
       "useModel": "Bağla",
       "bindTools": "Araçları bağla",
       "start": "Başlat",
+      "reconnectTunnel": "Tüneli yeniden bağla",
       "stop": "Durdur",
       "remove": "Kaldır",
       "details": "Ayrıntılar"
@@ -5366,15 +5375,21 @@
       "title": "Modelleri Keşfet",
       "fitsTitle": "Uyumlu Modeller",
       "moreButton": "Daha fazla model",
-      "empty": "Bu cihazın belleğine uyan model yok. Cihazı değiştirin veya tüm modellere bakın.",
+      "empty": "Bu cihazın belleğine uyan model yok. Bir SSH GPU makinesi ekleyin veya tüm modellere bakın.",
+      "detectedMemory": "Algılanan kullanılabilir bellek: {{gb}} GB",
       "moreCount": "Tüm {{count}} model",
       "scoreMetric": "Kod {{score}}",
       "speedMetric": "~{{speed}} tok/s",
-      "memoryMetric": "~{{gb}} GB"
+      "memoryMetric": "~{{gb}} GB bellek",
+      "vramMetric": "~{{gb}} GB VRAM"
     },
     "install": {
       "engineLabel": "Choose runtime",
       "autoInstallEngine": "{{engine}} otomatik kurulur",
+      "requiresManualEngine": "Önce {{engine}} kurun",
+      "requiresManualEngineHint": "Önce bu bilgisayara {{engine}} kurun veya otomatik kurulan llama.cpp seçin.",
+      "noFitDisabledHint": "Bu cihazda bu model için yeterli bellek veya VRAM yok.",
+      "memoryBudget": "Gereken ~{{needed}} GB / {{available}} GB kullanılabilir",
       "sshContainerHint": "SSH makinesindeki GPU kapsayıcısında başlatılır ve yerel tünel üzerinden bağlanır.",
       "sshRemoteHint": "SSH makinesine kurulur ve yerel tünel üzerinden bağlanır.",
       "bindAfterInstall": "Connect to tools automatically",
@@ -5391,12 +5406,19 @@
       "stageReady": "Ready to use",
       "stageFailed": "Dağıtım başarısız",
       "stageCancelled": "Dağıtım iptal edildi",
-      "cancel": "Cancel deploy"
+      "cancel": "Cancel deploy",
+      "retry": "Yeniden dene",
+      "autoBoundLabel": "Otomatik bağlanan araçlar",
+      "viewMyModels": "Modellerimi gör",
+      "viewProgress": "İlerlemeyi gör",
+      "backgroundReadyToast": "Model arka planda kuruldu ve kullanıma hazır"
     },
     "detail": {
       "engine": "Runtime",
       "status": "Status",
+      "contextWindow": "Bağlam penceresi",
       "diskSize": "Model size",
+      "boundTools": "Bağlı araçlar",
       "advanced": "Advanced connection info",
       "endpoint": "Endpoint URL",
       "servedName": "Model identifier",
@@ -5404,17 +5426,25 @@
       "gpuIndices": "Atanan GPU'lar",
       "externalGpuInUse": "Harici GPU kullanımı"
     },
+    "test": {
+      "sectionTitle": "Hızlı sağlık testi",
+      "button": "Modeli test et",
+      "success": "{{ms}} ms içinde yanıt verdi",
+      "failed": "Model testi başarısız"
+    },
     "more": {
       "title": "All Models",
       "searchPlaceholder": "Search models...",
       "filterAll": "All",
-      "filterFitOnly": "Fits my device"
+      "filterFitOnly": "Fits my device",
+      "memoryNeededVsAvailable": "Gereken ~{{needed}} GB / {{available}} GB kullanılabilir"
     },
     "bind": {
       "title": "{{name}} modelini araçlara bağla",
       "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
       "confirm": "Bağlantıları uygula",
       "success": "Connected local model to selected tools",
+      "unboundSuccess": "Yerel modelin tüm araçlarla bağlantısı kesildi",
       "unsupported": "Henüz desteklenmiyor",
       "proxyAutoEnableNotice": "Protokol çevirisi ve KV önbelleğini korumak için otomatik olarak CC Switch yerel proxy üzerinden yönlendirilir."
     },
@@ -5422,8 +5452,14 @@
       "addButton": "Add SSH machine",
       "badge": "SSH",
       "remove": "Remove SSH machine",
+      "removeConfirmTitle": "{{name}} kaldırılsın mı?",
+      "removeConfirmMessage": "Bu SSH makinesini cihaz listenizden kaldırır. Mevcut uzak modeller ayrıca kaldırılana kadar erişilebilir kalır.",
+      "removed": "SSH makinesi kaldırıldı",
       "dialogTitle": "Add SSH Machine",
       "targetLabel": "SSH target",
+      "targetPlaceholder": "ssh user@gpu-server -p 2222 veya user@gpu-server:2222",
+      "targetHint": "user@host, user@host:port, ssh:// veya doğrudan ssh komutu yapıştırmayı destekler.",
+      "unreachableBanner": "Bu SSH makinesine ulaşılamıyor. Ağ veya SSH anahtarını kontrol edip yenileyin.",
       "nameLabel": "Display name (optional)",
       "namePlaceholder": "Lab GPU server",
       "probe": "Test connection",
@@ -5436,6 +5472,10 @@
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace yansı adresi",
       "hfEndpointPlaceholder": "https://hf-mirror.com"
+    },
+    "errors": {
+      "loadFailed": "Yerel modeller yüklenemedi",
+      "serviceNotFound": "Yenileme sonrasında bu model servisi bulunamadı"
     },
     "remove": {
       "title": "{{name}} kaldır",

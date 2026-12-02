@@ -5337,6 +5337,14 @@
       "vllm": "vLLM",
       "sglang": "SGLang"
     },
+    "engineDesc": {
+      "ollama": "Beliebte lokale Modell-Laufzeit",
+      "mlx": "Native Apple-Silicon-Beschleunigung unter macOS",
+      "llama_cpp": "Konfigurationsfreie Engine, wird automatisch installiert",
+      "lm_studio": "Desktop-GUI-Laufzeit für lokale Modelle",
+      "vllm": "Container-Engine mit hohem Durchsatz für Remote-GPUs",
+      "sglang": "Schnelle SGLang-Container-Engine für Remote-GPUs"
+    },
     "actions": {
       "refresh": "Aktualisieren",
       "install": "Installieren",
@@ -5344,6 +5352,7 @@
       "useModel": "Verbinden",
       "bindTools": "Tools verbinden",
       "start": "Starten",
+      "reconnectTunnel": "Tunnel neu verbinden",
       "stop": "Stoppen",
       "remove": "Entfernen",
       "details": "Details"
@@ -5366,15 +5375,21 @@
       "title": "Modelle entdecken",
       "fitsTitle": "Passende Modelle",
       "moreButton": "Mehr Modelle",
-      "empty": "Keine passenden Modelle für den Speicher dieses Geräts. Gerät wechseln oder alle Modelle ansehen.",
+      "empty": "Keine passenden Modelle für den Speicher dieses Geräts. SSH-Maschine hinzufügen oder alle Modelle ansehen.",
+      "detectedMemory": "Erkannter verfügbarer Speicher: {{gb}} GB",
       "moreCount": "Alle {{count}} Modelle",
       "scoreMetric": "Coding {{score}}",
       "speedMetric": "~{{speed}} tok/s",
-      "memoryMetric": "~{{gb}} GB"
+      "memoryMetric": "~{{gb}} GB RAM",
+      "vramMetric": "~{{gb}} GB VRAM"
     },
     "install": {
       "engineLabel": "Choose runtime",
       "autoInstallEngine": "Installiert {{engine}} automatisch",
+      "requiresManualEngine": "{{engine}} zuerst installieren",
+      "requiresManualEngineHint": "Installiere zuerst {{engine}} auf diesem Gerät oder wähle llama.cpp (automatisch eingerichtet).",
+      "noFitDisabledHint": "Nicht genügend freier Speicher oder VRAM auf diesem Gerät.",
+      "memoryBudget": "Benötigt ~{{needed}} GB / {{available}} GB verfügbar",
       "sshContainerHint": "Startet in einem GPU-Container auf dem SSH-Rechner und verbindet über einen lokalen Tunnel.",
       "sshRemoteHint": "Wird auf dem SSH-Rechner bereitgestellt und über einen lokalen Tunnel verbunden.",
       "bindAfterInstall": "Connect to tools automatically",
@@ -5391,12 +5406,19 @@
       "stageReady": "Ready to use",
       "stageFailed": "Bereitstellung fehlgeschlagen",
       "stageCancelled": "Bereitstellung abgebrochen",
-      "cancel": "Cancel deploy"
+      "cancel": "Cancel deploy",
+      "retry": "Erneut versuchen",
+      "autoBoundLabel": "Automatisch verbunden mit",
+      "viewMyModels": "Meine Modelle anzeigen",
+      "viewProgress": "Fortschritt anzeigen",
+      "backgroundReadyToast": "Modellbereitstellung abgeschlossen und einsatzbereit"
     },
     "detail": {
       "engine": "Runtime",
       "status": "Status",
+      "contextWindow": "Kontextfenster",
       "diskSize": "Model size",
+      "boundTools": "Verbundene Tools",
       "advanced": "Advanced connection info",
       "endpoint": "Endpoint URL",
       "servedName": "Model identifier",
@@ -5404,17 +5426,25 @@
       "gpuIndices": "Zugewiesene GPUs",
       "externalGpuInUse": "Externe GPU-Auslastung"
     },
+    "test": {
+      "sectionTitle": "Schnelltest",
+      "button": "Modell testen",
+      "success": "Antwort in {{ms}} ms",
+      "failed": "Modelltest fehlgeschlagen"
+    },
     "more": {
       "title": "All Models",
       "searchPlaceholder": "Search models...",
       "filterAll": "All",
-      "filterFitOnly": "Fits my device"
+      "filterFitOnly": "Fits my device",
+      "memoryNeededVsAvailable": "Benötigt ~{{needed}} GB / {{available}} GB verfügbar"
     },
     "bind": {
       "title": "{{name}} mit Tools verbinden",
       "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
       "confirm": "Verbindungen anwenden",
       "success": "Connected local model to selected tools",
+      "unboundSuccess": "Lokales Modell von allen Tools getrennt",
       "unsupported": "Noch nicht unterstützt",
       "proxyAutoEnableNotice": "Wird automatisch über den lokalen CC Switch Proxy zur Protokollübersetzung und KV-Cache-Erhaltung geleitet."
     },
@@ -5422,8 +5452,14 @@
       "addButton": "Add SSH machine",
       "badge": "SSH",
       "remove": "Remove SSH machine",
+      "removeConfirmTitle": "{{name}} entfernen?",
+      "removeConfirmMessage": "Entfernt diesen SSH-Rechner aus der Geräteliste. Bereits bereitgestellte Modelle bleiben separat bestehen.",
+      "removed": "SSH-Rechner entfernt",
       "dialogTitle": "Add SSH Machine",
       "targetLabel": "SSH target",
+      "targetPlaceholder": "ssh user@gpu-server -p 2222 oder user@gpu-server:2222",
+      "targetHint": "Unterstützt user@host, user@host:port, ssh:// oder einen kompletten ssh-Befehl.",
+      "unreachableBanner": "Dieser SSH-Rechner ist nicht erreichbar. Netzwerk oder SSH-Schlüssel prüfen und aktualisieren.",
       "nameLabel": "Display name (optional)",
       "namePlaceholder": "Lab GPU server",
       "probe": "Test connection",
@@ -5436,6 +5472,10 @@
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace-Mirror-Endpunkt",
       "hfEndpointPlaceholder": "https://hf-mirror.com"
+    },
+    "errors": {
+      "loadFailed": "Lokale Modelle konnten nicht geladen werden",
+      "serviceNotFound": "Modelldienst nach Aktualisierung nicht gefunden"
     },
     "remove": {
       "title": "{{name}} entfernen",

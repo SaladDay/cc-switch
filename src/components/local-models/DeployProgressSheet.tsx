@@ -1,6 +1,19 @@
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
-import type { DeployProgressEvent, DeployStage } from "@/lib/api/localModels";
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  Play,
+} from "lucide-react";
+import type {
+  BindableAppId,
+  DeployProgressEvent,
+  DeployStage,
+  LocalServiceTestResult,
+} from "@/lib/api/localModels";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -48,12 +61,32 @@ const PROGRESS_STAGES = [
   "ready",
 ] as const;
 
+const TOOL_LABELS: Record<BindableAppId, string> = {
+  claude: APP_DISPLAY_NAME.claude,
+  codex: APP_DISPLAY_NAME.codex,
+  opencode: APP_DISPLAY_NAME.opencode,
+  gemini: APP_DISPLAY_NAME.gemini,
+};
+
+function inferStageIndexFromPct(pct: number | null | undefined): number {
+  const val = typeof pct === "number" ? pct : 0;
+  if (val >= 95) return 5;
+  if (val >= 85) return 4;
+  if (val >= 75) return 3;
+  if (val >= 25) return 2;
+  if (val >= 15) return 1;
+  return 0;
+}
+
 interface DeployProgressSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   progress: DeployProgressEvent | null;
   onCancelDeploy: (jobId: string) => void;
   onBindAfterReady: (sourceId: string) => void;
+  onRetryDeploy?: () => void;
+  onViewMyModels?: () => void;
+  onTestService?: (sourceId: string) => Promise<LocalServiceTestResult>;
 }
 
 export function DeployProgressSheet({
@@ -62,8 +95,23 @@ export function DeployProgressSheet({
   progress,
   onCancelDeploy,
   onBindAfterReady,
+  onRetryDeploy,
+  onViewMyModels,
+  onTestService,
 }: DeployProgressSheetProps) {
   const { t } = useTranslation();
+  const lastStageRef = useRef<{ jobId: string; idx: number } | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<LocalServiceTestResult | null>(
+    null,
+  );
+  const [testError, setTestError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTesting(false);
+    setTestResult(null);
+    setTestError(null);
+  }, [progress?.jobId, open]);
 
   if (!progress) return null;
 
@@ -71,12 +119,44 @@ export function DeployProgressSheet({
     progress.stage === "failed" || progress.stage === "cancelled";
   const isReady = progress.stage === "ready";
   const currentIdx = PROGRESS_STAGES.findIndex((id) => id === progress.stage);
+  if (!isFailed && !isReady && currentIdx >= 0) {
+    lastStageRef.current = { jobId: progress.jobId, idx: currentIdx };
+  }
+  const stoppedIdx = isFailed
+    ? lastStageRef.current?.jobId === progress.jobId
+      ? lastStageRef.current.idx
+      : inferStageIndexFromPct(progress.progressPct)
+    : currentIdx;
+
   const pct =
     typeof progress.progressPct === "number"
       ? Math.max(0, Math.min(100, progress.progressPct))
       : isReady
         ? 100
         : 12;
+
+  const stageTitle = t(getStageLabelKey(progress.stage));
+  const secondaryMessage =
+    progress.message && progress.message !== stageTitle
+      ? progress.message
+      : null;
+
+  const handleRunTest = async () => {
+    if (!onTestService) return;
+    setTesting(true);
+    setTestError(null);
+    try {
+      const res = await onTestService(progress.sourceId);
+      setTestResult(res);
+      if (!res.ok && res.error) {
+        setTestError(res.error);
+      }
+    } catch (err) {
+      setTestError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTesting(false);
+    }
+  };
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -86,13 +166,16 @@ export function DeployProgressSheet({
         </SheetHeader>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-4">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-caption text-fg-2">
-              <span>
-                {progress.message ?? t(getStageLabelKey(progress.stage))}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-body font-medium text-fg-1">
+              <span>{stageTitle}</span>
+              <span className="tabular-nums text-caption text-fg-2">
+                {Math.round(pct)}%
               </span>
-              <span className="tabular-nums">{Math.round(pct)}%</span>
             </div>
+            {secondaryMessage && (
+              <div className="text-caption text-fg-2">{secondaryMessage}</div>
+            )}
             <div className="h-2 w-full overflow-hidden rounded-full bg-subtle">
               <div
                 className={cn(
@@ -107,18 +190,27 @@ export function DeployProgressSheet({
           <div className="space-y-2.5">
             {PROGRESS_STAGES.map((stageId, idx) => {
               const done =
-                isReady || (currentIdx >= 0 && idx < currentIdx && !isFailed);
+                isReady ||
+                (!isFailed && currentIdx >= 0 && idx < currentIdx) ||
+                (isFailed && idx < stoppedIdx);
+              const failedHere = isFailed && idx === stoppedIdx;
               const active = !isReady && !isFailed && idx === currentIdx;
               return (
                 <div
                   key={stageId}
                   className={cn(
                     "flex items-center gap-2.5 text-body",
-                    done || active ? "text-fg-1" : "text-fg-3",
+                    failedHere
+                      ? "font-medium text-danger-text"
+                      : done || active
+                        ? "text-fg-1"
+                        : "text-fg-3",
                   )}
                 >
                   {done ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-success-text" />
+                  ) : failedHere ? (
+                    <AlertCircle className="h-4 w-4 shrink-0 text-danger-text" />
                   ) : active ? (
                     <Loader2 className="h-4 w-4 shrink-0 animate-spin text-action-text" />
                   ) : (
@@ -130,6 +222,65 @@ export function DeployProgressSheet({
             })}
           </div>
 
+          {isReady && progress.boundTools && progress.boundTools.length > 0 && (
+            <div className="rounded-panel border border-border bg-subtle/40 px-3.5 py-2.5 text-caption">
+              <div className="mb-1.5 font-medium text-fg-1">
+                {t("localModels.deploy.autoBoundLabel")}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {progress.boundTools.map((toolId) => (
+                  <span
+                    key={toolId}
+                    className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success-text"
+                  >
+                    {TOOL_LABELS[toolId]}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {progress.warnings && progress.warnings.length > 0 && (
+            <div className="flex items-start gap-2 rounded-panel bg-warning-soft px-3.5 py-2.5 text-caption text-warning-text">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="space-y-1">
+                {progress.warnings.map((w, i) => (
+                  <div key={i} className="break-words">
+                    {w}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(testResult || testError) && (
+            <div
+              className={cn(
+                "rounded-panel px-3.5 py-2.5 text-caption",
+                testResult?.ok
+                  ? "bg-success-soft text-success-text"
+                  : "bg-danger-soft text-danger-text",
+              )}
+            >
+              {testResult?.ok ? (
+                <div className="space-y-1">
+                  <div className="font-medium">
+                    {t("localModels.test.success", {
+                      ms: testResult.latencyMs,
+                    })}
+                  </div>
+                  {testResult.replyPreview && (
+                    <div className="text-fg-1">{testResult.replyPreview}</div>
+                  )}
+                </div>
+              ) : (
+                <div className="break-words">
+                  {testError ?? t("localModels.test.failed")}
+                </div>
+              )}
+            </div>
+          )}
+
           {progress.error && (
             <div className="flex items-start gap-2 rounded-panel bg-danger-soft px-3.5 py-2.5 text-caption text-danger-text">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -138,7 +289,7 @@ export function DeployProgressSheet({
           )}
         </div>
 
-        <SheetFooter>
+        <SheetFooter className="flex-wrap justify-between gap-2">
           {!isReady && !isFailed && (
             <Button
               variant="neutral"
@@ -149,32 +300,69 @@ export function DeployProgressSheet({
             </Button>
           )}
           {isFailed && (
-            <Button
-              variant="neutral"
-              size="compact"
-              onClick={() => onOpenChange(false)}
-            >
-              {t("common.close")}
-            </Button>
-          )}
-          {isReady && (
             <>
               <Button
                 variant="neutral"
                 size="compact"
                 onClick={() => onOpenChange(false)}
               >
-                {t("common.done")}
+                {t("common.close")}
               </Button>
+              {onRetryDeploy && (
+                <Button
+                  variant="solid"
+                  size="compact"
+                  onClick={onRetryDeploy}
+                  data-testid="retry-deploy-btn"
+                >
+                  {t("localModels.deploy.retry")}
+                </Button>
+              )}
+            </>
+          )}
+          {isReady && (
+            <>
+              <div className="flex items-center gap-2">
+                {onTestService && (
+                  <Button
+                    variant="neutral"
+                    size="compact"
+                    disabled={testing}
+                    onClick={() => void handleRunTest()}
+                    data-testid="deploy-test-service-btn"
+                  >
+                    {testing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5" />
+                    )}
+                    {t("localModels.test.button")}
+                  </Button>
+                )}
+                <Button
+                  variant="neutral"
+                  size="compact"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onBindAfterReady(progress.sourceId);
+                  }}
+                >
+                  {t("localModels.actions.bindTools")}
+                </Button>
+              </div>
               <Button
                 variant="solid"
                 size="compact"
                 onClick={() => {
                   onOpenChange(false);
-                  onBindAfterReady(progress.sourceId);
+                  if (onViewMyModels) {
+                    onViewMyModels();
+                  }
                 }}
               >
-                {t("localModels.actions.bindTools")}
+                {onViewMyModels
+                  ? t("localModels.deploy.viewMyModels")
+                  : t("common.done")}
               </Button>
             </>
           )}

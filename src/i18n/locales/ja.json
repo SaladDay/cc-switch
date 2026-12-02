@@ -5337,6 +5337,14 @@
       "vllm": "vLLM",
       "sglang": "SGLang"
     },
+    "engineDesc": {
+      "ollama": "定番のローカルモデル実行ランタイム",
+      "mlx": "Apple Silicon 向けネイティブ高速エンジン",
+      "llama_cpp": "設定不要・自動インストール対応の軽量エンジン",
+      "lm_studio": "GUI 対応ローカルモデルランタイム",
+      "vllm": "リモート GPU コンテナ向け高スループット推論",
+      "sglang": "リモート GPU コンテナ向け高速推論"
+    },
     "actions": {
       "refresh": "更新",
       "install": "インストール",
@@ -5344,6 +5352,7 @@
       "useModel": "ツールに接続",
       "bindTools": "接続設定",
       "start": "起動",
+      "reconnectTunnel": "トンネル再接続",
       "stop": "停止",
       "remove": "削除",
       "details": "詳細"
@@ -5366,15 +5375,21 @@
       "title": "モデルを探す",
       "fitsTitle": "対応モデル",
       "moreButton": "その他のモデル",
-      "empty": "このデバイスのメモリに合うモデルがありません。デバイスを切り替えるか全モデルを確認してください。",
+      "empty": "このデバイスのメモリに合うモデルがありません。SSH マシンを追加するか全モデルを確認してください。",
+      "detectedMemory": "検出された利用可能メモリ: {{gb}} GB",
       "moreCount": "全 {{count}} モデル",
       "scoreMetric": "コーディング {{score}}",
       "speedMetric": "約 {{speed}} tok/s",
-      "memoryMetric": "約 {{gb}} GB"
+      "memoryMetric": "約 {{gb}} GB メモリ",
+      "vramMetric": "約 {{gb}} GB VRAM"
     },
     "install": {
       "engineLabel": "ランタイムを選択",
       "autoInstallEngine": "{{engine}} を自動インストール",
+      "requiresManualEngine": "先に {{engine}} をインストール",
+      "requiresManualEngineHint": "この PC に {{engine}} をインストールするか、自動セットアップ対応の llama.cpp をお選びください。",
+      "noFitDisabledHint": "このデバイスの空きメモリまたは VRAM が不足しています。",
+      "memoryBudget": "必要約 {{needed}} GB / 利用可能 {{available}} GB",
       "sshContainerHint": "SSH マシンの GPU コンテナで起動し、ローカルトンネル経由で接続します。",
       "sshRemoteHint": "SSH マシン上にデプロイし、ローカルトンネル経由で接続します。",
       "bindAfterInstall": "インストール後に自動接続",
@@ -5391,12 +5406,19 @@
       "stageReady": "準備完了",
       "stageFailed": "デプロイに失敗しました",
       "stageCancelled": "デプロイをキャンセルしました",
-      "cancel": "キャンセル"
+      "cancel": "キャンセル",
+      "retry": "再試行",
+      "autoBoundLabel": "自動接続済みツール",
+      "viewMyModels": "マイモデルを見る",
+      "viewProgress": "進捗を見る",
+      "backgroundReadyToast": "バックグラウンドのモデル準備が完了しました"
     },
     "detail": {
       "engine": "Runtime",
       "status": "Status",
+      "contextWindow": "コンテキスト長",
       "diskSize": "Model size",
+      "boundTools": "接続済みツール",
       "advanced": "Advanced connection info",
       "endpoint": "Endpoint URL",
       "servedName": "Model identifier",
@@ -5404,17 +5426,25 @@
       "gpuIndices": "割り当て GPU",
       "externalGpuInUse": "外部 GPU 使用中"
     },
+    "test": {
+      "sectionTitle": "接続テスト",
+      "button": "モデルをテスト",
+      "success": "応答成功 ({{ms}} ms)",
+      "failed": "モデルテストに失敗しました"
+    },
     "more": {
       "title": "All Models",
       "searchPlaceholder": "Search models...",
       "filterAll": "All",
-      "filterFitOnly": "Fits my device"
+      "filterFitOnly": "Fits my device",
+      "memoryNeededVsAvailable": "必要約 {{needed}} GB / 利用可能 {{available}} GB"
     },
     "bind": {
       "title": "{{name}} をツールに接続",
       "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
       "confirm": "接続を適用",
       "success": "ローカルモデルを選択したツールに接続しました",
+      "unboundSuccess": "すべてのツールからローカルモデルの接続を解除しました",
       "unsupported": "未対応",
       "proxyAutoEnableNotice": "プロトコル変換と KV キャッシュ維持のため CC Switch ローカルプロキシ経由で自動接続されます。"
     },
@@ -5422,8 +5452,14 @@
       "addButton": "SSH マシンを追加",
       "badge": "SSH",
       "remove": "SSH マシンを削除",
+      "removeConfirmTitle": "{{name}} を削除しますか？",
+      "removeConfirmMessage": "デバイス一覧からこの SSH マシンを削除します。既存のサービスは別途管理されます。",
+      "removed": "SSH マシンを削除しました",
       "dialogTitle": "SSH マシンを追加",
       "targetLabel": "SSH target",
+      "targetPlaceholder": "ssh user@gpu-server -p 2222 または user@gpu-server:2222",
+      "targetHint": "user@host、user@host:port、ssh://、または ssh コマンドをそのまま貼り付けできます。",
+      "unreachableBanner": "この SSH マシンに接続できません。ネットワークや鍵設定を確認して更新してください。",
       "nameLabel": "Display name (optional)",
       "namePlaceholder": "Lab GPU server",
       "probe": "接続テスト",
@@ -5436,6 +5472,10 @@
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace ミラーURL",
       "hfEndpointPlaceholder": "https://hf-mirror.com"
+    },
+    "errors": {
+      "loadFailed": "ローカルモデルの読み込みに失敗しました",
+      "serviceNotFound": "更新後にモデルサービスが見つかりませんでした"
     },
     "remove": {
       "title": "{{name}} を削除",

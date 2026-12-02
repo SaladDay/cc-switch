@@ -61,6 +61,15 @@ export function BindToolsDialog({
     );
   };
 
+  const initialSelected = service.boundTools
+    .map((b) => b.appType)
+    .filter((id) => id !== "gemini");
+  const isUnchanged =
+    selected.length === initialSelected.length &&
+    [...selected]
+      .sort()
+      .every((id, idx) => id === [...initialSelected].sort()[idx]);
+
   const usesProxyTranslation =
     selected.includes("claude") || selected.includes("codex");
 
@@ -132,7 +141,7 @@ export function BindToolsDialog({
           <Button
             variant="solid"
             size="compact"
-            disabled={isSubmitting}
+            disabled={isSubmitting || isUnchanged}
             data-testid="confirm-bind-tools-btn"
             onClick={() => onConfirm(service.sourceId, selected)}
           >

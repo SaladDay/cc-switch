@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AlertCircle, AlertTriangle } from "lucide-react";
 import type {
   BindableAppId,
   DeviceKind,
+  DeviceNode,
   DiscoverModel,
   FitStatus,
   LocalEngine,
@@ -43,6 +45,27 @@ function getEngineLabelKey(engine: LocalEngine) {
       return "localModels.engine.vllm" as const;
     case "sglang":
       return "localModels.engine.sglang" as const;
+    default: {
+      const _exhaustive: never = engine;
+      return _exhaustive;
+    }
+  }
+}
+
+function getEngineDescKey(engine: LocalEngine) {
+  switch (engine) {
+    case "ollama":
+      return "localModels.engineDesc.ollama" as const;
+    case "mlx":
+      return "localModels.engineDesc.mlx" as const;
+    case "llama_cpp":
+      return "localModels.engineDesc.llama_cpp" as const;
+    case "lm_studio":
+      return "localModels.engineDesc.lm_studio" as const;
+    case "vllm":
+      return "localModels.engineDesc.vllm" as const;
+    case "sglang":
+      return "localModels.engineDesc.sglang" as const;
     default: {
       const _exhaustive: never = engine;
       return _exhaustive;
@@ -114,6 +137,7 @@ interface InstallRecipeSheetProps {
   model: DiscoverModel | null;
   deviceId: string;
   deviceKind?: DeviceKind;
+  device?: DeviceNode;
   isSubmitting: boolean;
   onConfirmDeploy: (params: {
     deviceId: string;
@@ -130,6 +154,7 @@ export function InstallRecipeSheet({
   model,
   deviceId,
   deviceKind,
+  device,
   isSubmitting,
   onConfirmDeploy,
 }: InstallRecipeSheetProps) {
@@ -155,9 +180,28 @@ export function InstallRecipeSheet({
   const selectedOption =
     model.installOptions.find((o) => o.recipeId === selectedRecipeId) ??
     model.installOptions[0];
-  const isRemoteDevice = deviceKind
-    ? deviceKind === "ssh"
-    : deviceId !== "local";
+  const isRemoteDevice = device
+    ? device.kind === "ssh"
+    : deviceKind
+      ? deviceKind === "ssh"
+      : deviceId !== "local";
+
+  const selectedRequiresManualEngine =
+    selectedOption !== undefined &&
+    !isRemoteDevice &&
+    !selectedOption.engineInstalled &&
+    !isAutoInstallableLocalEngine(selectedOption.engine);
+
+  const disableReason =
+    device && !device.reachable
+      ? (device.errorMessage ?? t("localModels.ssh.unreachableBanner"))
+      : selectedOption?.fitStatus === "noFit"
+        ? t("localModels.install.noFitDisabledHint")
+        : selectedRequiresManualEngine && selectedOption
+          ? t("localModels.install.requiresManualEngineHint", {
+              engine: t(getEngineLabelKey(selectedOption.engine)),
+            })
+          : null;
 
   const toggleTool = (toolId: BindableAppId, checked: boolean) => {
     if (toolId === "gemini") return;
@@ -176,6 +220,22 @@ export function InstallRecipeSheet({
         </SheetHeader>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-4">
+          {device && !device.reachable && (
+            <div className="flex items-start gap-2 rounded-panel bg-danger-soft px-3.5 py-2.5 text-caption text-danger-text">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="break-words">
+                {device.errorMessage ?? t("localModels.ssh.unreachableBanner")}
+              </span>
+            </div>
+          )}
+
+          {device?.reachable && device.runtimeWarning && (
+            <div className="flex items-start gap-2 rounded-panel bg-warning-soft px-3.5 py-2.5 text-caption text-warning-text">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="break-words">{device.runtimeWarning}</span>
+            </div>
+          )}
+
           <div className="space-y-2">
             <div className="text-caption font-medium text-fg-2">
               {t("localModels.install.engineLabel")}
@@ -184,6 +244,12 @@ export function InstallRecipeSheet({
               {model.installOptions.map((opt) => {
                 const active = opt.recipeId === selectedOption?.recipeId;
                 const fitMeta = getFitStatusMeta(opt.fitStatus);
+                const requiresManualEngine =
+                  !isRemoteDevice &&
+                  !opt.engineInstalled &&
+                  !isAutoInstallableLocalEngine(opt.engine);
+                const neededGb =
+                  opt.estVramGbAt64k > 0 ? opt.estVramGbAt64k : opt.weightGb;
 
                 return (
                   <button
@@ -219,10 +285,26 @@ export function InstallRecipeSheet({
                               })}
                             </span>
                           )}
+                        {requiresManualEngine && (
+                          <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-text">
+                            {t("localModels.install.requiresManualEngine", {
+                              engine: t(getEngineLabelKey(opt.engine)),
+                            })}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-caption text-fg-3">
+                        {t(getEngineDescKey(opt.engine))}
                       </div>
                       <div className="text-caption tabular-nums text-fg-2">
-                        {opt.quant} · {opt.weightGb.toFixed(1)} GB ·{" "}
-                        {Math.round(opt.estDecodeTokS)} tok/s
+                        {opt.quant} ·{" "}
+                        {device
+                          ? t("localModels.install.memoryBudget", {
+                              needed: neededGb.toFixed(1),
+                              available: device.memoryPoolGb.toFixed(1),
+                            })
+                          : `${neededGb.toFixed(1)} GB`}{" "}
+                        · {Math.round(opt.estDecodeTokS)} tok/s
                       </div>
                     </div>
                     <span
@@ -302,6 +384,12 @@ export function InstallRecipeSheet({
             </span>
             <Switch checked={keepAlive} onCheckedChange={setKeepAlive} />
           </div>
+
+          {disableReason && (
+            <div className="rounded-control bg-warning-soft px-3 py-2 text-caption text-warning-text">
+              {disableReason}
+            </div>
+          )}
         </div>
 
         <SheetFooter>
@@ -315,7 +403,7 @@ export function InstallRecipeSheet({
           <Button
             variant="solid"
             size="compact"
-            disabled={isSubmitting || !selectedOption}
+            disabled={isSubmitting || !selectedOption || Boolean(disableReason)}
             data-testid="confirm-deploy-btn"
             onClick={() => {
               if (!selectedOption) return;

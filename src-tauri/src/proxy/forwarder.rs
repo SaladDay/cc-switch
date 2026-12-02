@@ -2140,7 +2140,12 @@ impl RequestForwarder {
                 if matches!(
                     api_format,
                     "openai_chat" | "openai_responses" | "gemini_native"
-                ) {
+                ) && provider
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.local_source.as_ref())
+                    .is_none()
+                {
                     super::providers::transform::make_default_adaptive_thinking_explicit(
                         &mut mapped_body,
                         body.get("model").and_then(|m| m.as_str()),

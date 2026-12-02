@@ -273,7 +273,12 @@ fn accumulate_json_string_bytes(value: &Value) -> usize {
     match value {
         Value::String(s) => s.len(),
         Value::Array(items) => items.iter().map(accumulate_json_string_bytes).sum(),
-        Value::Object(map) => map.values().map(accumulate_json_string_bytes).sum(),
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("base64") {
+                return 5600;
+            }
+            map.values().map(accumulate_json_string_bytes).sum()
+        }
         _ => 0,
     }
 }
@@ -288,10 +293,79 @@ pub(crate) fn estimate_anthropic_input_tokens(body: &Value) -> u64 {
     ((bytes as f64) / 3.5).ceil().max(1.0) as u64
 }
 
-pub async fn handle_messages_count_tokens(Json(body): Json<Value>) -> Json<Value> {
-    Json(json!({
+pub async fn handle_messages_count_tokens(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    let (parts, body) = request.into_parts();
+    let body_bytes = body
+        .collect()
+        .await
+        .map_err(|e| ProxyError::Internal(format!("Failed to read request body: {e}")))?
+        .to_bytes();
+    let body: Value = serde_json::from_slice(&body_bytes)
+        .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
+
+    let providers = state
+        .provider_router
+        .select_providers("claude")
+        .await
+        .unwrap_or_default();
+    if let Some(primary) = providers.first() {
+        if get_claude_api_format(primary) == "anthropic" {
+            if let Some(adapter) = get_adapter(&AppType::Claude) {
+                if let (Ok(base_url), Some(auth)) = (
+                    adapter.extract_base_url(primary),
+                    adapter.extract_auth(primary),
+                ) {
+                    if let Ok(auth_headers) = adapter.get_auth_headers(&auth) {
+                        let raw_ep = parts
+                            .uri
+                            .path_and_query()
+                            .map(|pq| pq.as_str())
+                            .unwrap_or(parts.uri.path());
+                        let endpoint = raw_ep.strip_prefix("/claude").unwrap_or(raw_ep);
+                        let target_url = adapter.build_url(&base_url, endpoint);
+                        let client = super::http_client::get_for_url(&target_url);
+                        let mut req = client
+                            .post(&target_url)
+                            .header(axum::http::header::CONTENT_TYPE, "application/json");
+                        if let Some(ver) = parts.headers.get("anthropic-version") {
+                            req = req.header("anthropic-version", ver);
+                        } else {
+                            req = req.header("anthropic-version", "2023-06-01");
+                        }
+                        if let Some(beta) = parts.headers.get("anthropic-beta") {
+                            req = req.header("anthropic-beta", beta);
+                        }
+                        for (name, val) in auth_headers {
+                            req = req.header(name, val);
+                        }
+                        if let Ok(upstream_resp) = req.json(&body).send().await {
+                            let status = upstream_resp.status();
+                            if !matches!(status.as_u16(), 404 | 405 | 501) {
+                                if let Ok(resp_bytes) = upstream_resp.bytes().await {
+                                    let axum_status = StatusCode::from_u16(status.as_u16())
+                                        .unwrap_or(StatusCode::OK);
+                                    return Ok((
+                                        axum_status,
+                                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                                        resp_bytes,
+                                    )
+                                        .into_response());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(Json(json!({
         "input_tokens": estimate_anthropic_input_tokens(&body)
     }))
+    .into_response())
 }
 
 pub async fn handle_claude_desktop_messages(
@@ -5563,25 +5637,67 @@ mod stack_tests {
 
     #[tokio::test]
     async fn messages_count_tokens_returns_positive_estimate() {
-        let Json(short) = handle_messages_count_tokens(Json(json!({
-            "model": "qwen3",
-            "messages": []
-        })))
-        .await;
+        let make_req = |payload: Value| {
+            axum::http::Request::builder()
+                .method("POST")
+                .uri("/v1/messages/count_tokens")
+                .body(axum::body::Body::from(payload.to_string()))
+                .unwrap()
+        };
+        let resp_short = handle_messages_count_tokens(
+            State(proxy_state()),
+            make_req(json!({
+                "model": "qwen3",
+                "messages": []
+            })),
+        )
+        .await
+        .expect("short response");
+        let (_, short) = json_of(resp_short).await;
         assert_eq!(short, json!({ "input_tokens": 1 }));
 
-        let Json(rich) = handle_messages_count_tokens(Json(json!({
-            "model": "qwen3",
-            "system": "You are a helpful coding assistant.",
-            "messages": [
-                { "role": "user", "content": "Explain how Rust ownership prevents data races in async workers." }
-            ],
-            "tools": [
-                { "name": "read_file", "description": "Read a file from disk", "input_schema": { "type": "object" } }
-            ]
-        })))
-        .await;
+        let resp_rich =
+            handle_messages_count_tokens(State(proxy_state()), make_req(json!({
+                "model": "qwen3",
+                "system": "You are a helpful coding assistant.",
+                "messages": [
+                    { "role": "user", "content": "Explain how Rust ownership prevents data races in async workers." }
+                ],
+                "tools": [
+                    { "name": "read_file", "description": "Read a file from disk", "input_schema": { "type": "object" } }
+                ]
+            })))
+            .await
+            .expect("rich response");
+        let (_, rich) = json_of(resp_rich).await;
         let tokens = rich["input_tokens"].as_u64().expect("input_tokens u64");
         assert!(tokens >= 30, "expected >= 30 tokens, got {tokens}");
+
+        let large_base64 = "A".repeat(400_000);
+        let resp_image = handle_messages_count_tokens(
+            State(proxy_state()),
+            make_req(json!({
+                "model": "qwen3",
+                "messages": [{
+                    "role": "user",
+                    "content": [{
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": large_base64
+                        }
+                    }]
+                }]
+            })),
+        )
+        .await
+        .expect("image count_tokens response");
+        let (_, img_body) = json_of(resp_image).await;
+        let img_tokens = img_body["input_tokens"].as_u64().expect("img tokens");
+        assert!(
+            img_tokens <= 2000,
+            "base64 image payload should be capped near 1600 tokens, got {img_tokens}"
+        );
     }
 }

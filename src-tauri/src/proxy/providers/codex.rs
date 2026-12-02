@@ -796,6 +796,14 @@ fn infer_codex_chat_reasoning_config(
     provider: &Provider,
     body: &JsonValue,
 ) -> Option<CodexChatReasoningConfig> {
+    if provider
+        .meta
+        .as_ref()
+        .and_then(|m| m.local_source.as_ref())
+        .is_some()
+    {
+        return None;
+    }
     let model = body
         .get("model")
         .and_then(|value| value.as_str())

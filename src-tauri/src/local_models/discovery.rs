@@ -47,40 +47,13 @@ pub(crate) fn atomic_write_json<T: Serialize + ?Sized>(
     path: &Path,
     value: &T,
 ) -> Result<(), AppError> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
-    }
     let json = serde_json::to_string_pretty(value).map_err(|e| {
         AppError::Config(format!(
             "failed to serialize JSON for {}: {e}",
             path.display()
         ))
     })?;
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("state.json");
-    let tmp_path = path.with_file_name(format!(
-        "{file_name}.tmp.{}.{}",
-        std::process::id(),
-        uuid::Uuid::new_v4().simple()
-    ));
-    {
-        use std::io::Write;
-        let mut file = std::fs::File::create(&tmp_path).map_err(|e| AppError::io(&tmp_path, e))?;
-        if let Err(e) = file
-            .write_all(json.as_bytes())
-            .and_then(|_| file.sync_all())
-        {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(AppError::io(&tmp_path, e));
-        }
-    }
-    if let Err(e) = std::fs::rename(&tmp_path, path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(AppError::io(path, e));
-    }
-    Ok(())
+    crate::config::atomic_write(path, json.as_bytes())
 }
 
 fn services_file_path() -> PathBuf {
@@ -151,7 +124,7 @@ fn extract_num_ctx_line(text: &str) -> Option<u32> {
     None
 }
 
-fn classify_observed_context(raw_tokens: u32) -> (u32, bool) {
+pub(crate) fn classify_observed_context(raw_tokens: u32) -> (u32, bool) {
     let obs = M1ObservedContext::classify(raw_tokens.max(1))
         .unwrap_or(M1ObservedContext::Adequate(ContextTokens::K64));
     (obs.tokens(), obs.needs_upgrade())
@@ -324,6 +297,21 @@ pub async fn discover_services(
         .map(|r| (r.endpoint_url.trim_end_matches('/').to_string(), r))
         .collect();
 
+    let in_use_claude = crate::mode::current::provider_for(
+        db,
+        &crate::app_config::AppType::Claude,
+        crate::mode::current::Purpose::InUse,
+    )
+    .ok()
+    .flatten();
+    let in_use_codex = crate::mode::current::provider_for(
+        db,
+        &crate::app_config::AppType::Codex,
+        crate::mode::current::Purpose::InUse,
+    )
+    .ok()
+    .flatten();
+
     let bindings: Vec<crate::database::LocalSourceBindingRow> =
         db.list_active_local_source_bindings()?;
     let mut bindings_by_source: HashMap<String, Vec<ActiveBindingDto>> = HashMap::new();
@@ -331,9 +319,20 @@ pub async fn discover_services(
         let Some(app_type) = BindableAppId::from_app_str(&row.app_type) else {
             continue;
         };
-        let active = match app_type {
-            BindableAppId::Opencode => row.live_config_managed.unwrap_or(true),
-            BindableAppId::Claude | BindableAppId::Codex | BindableAppId::Gemini => row.is_current,
+        let (active, is_current) = match app_type {
+            BindableAppId::Opencode => {
+                let live = row.live_config_managed.unwrap_or(true);
+                (live, live)
+            }
+            BindableAppId::Claude => {
+                let cur = in_use_claude.as_deref() == Some(row.provider_id.as_str());
+                (cur, cur)
+            }
+            BindableAppId::Codex => {
+                let cur = in_use_codex.as_deref() == Some(row.provider_id.as_str());
+                (cur, cur)
+            }
+            BindableAppId::Gemini => (false, false),
         };
         if active {
             bindings_by_source
@@ -342,7 +341,7 @@ pub async fn discover_services(
                 .push(ActiveBindingDto {
                     app_type,
                     provider_id: row.provider_id,
-                    is_current: row.is_current,
+                    is_current,
                 });
         }
     }
@@ -499,7 +498,11 @@ pub async fn discover_services(
         }
         let clean_url = rec.endpoint_url.trim_end_matches('/').to_string();
         let probe = probe_openai_compat(&client, &clean_url).await;
-        let is_running = probe.is_some();
+        let is_running = probe.is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|e| e.id.eq_ignore_ascii_case(&rec.served_name))
+        });
         seen_source_ids.insert(rec.source_id.clone());
         let bound_tools = bindings_by_source
             .remove(&rec.source_id)

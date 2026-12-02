@@ -2,13 +2,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 
 use crate::config::get_app_config_dir;
 use crate::error::AppError;
 
-use super::engine_installer::build_external_http_client;
+use super::domain::GIB_BYTES;
+use super::engine_installer::{
+    build_metadata_http_client, build_streaming_http_client, sha256_file_hex_cancellable,
+};
 use super::CancellationToken;
 
 const DEFAULT_HF_BASES: [&str; 2] = ["https://huggingface.co", "https://hf-mirror.com"];
@@ -231,6 +233,22 @@ fn collect_matching_gguf(entries: &[HfTreeEntry], file_glob: &str) -> Vec<Resolv
     }
 
     matched.sort_by(|a, b| a.path.cmp(&b.path));
+    if matched.len() > 1
+        && !matched
+            .iter()
+            .any(|item| item.path.to_ascii_lowercase().contains("-of-"))
+    {
+        if let Some(best) = matched
+            .iter()
+            .min_by_key(|item| {
+                let name = item.path.rsplit('/').next().unwrap_or(&item.path);
+                (name.len(), item.path.clone())
+            })
+            .cloned()
+        {
+            return vec![best];
+        }
+    }
     matched
 }
 
@@ -332,24 +350,65 @@ pub fn managed_model_dir(model_id: &str, recipe_id: &str) -> PathBuf {
         .join(sanitize_slug(recipe_id))
 }
 
-async fn sha256_file_hex(path: &Path) -> Result<String, AppError> {
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .map_err(|e| AppError::io(path, e))?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0_u8; 256 * 1024];
-    loop {
-        let n = file
-            .read(&mut buf)
-            .await
-            .map_err(|e| AppError::io(path, e))?;
-        if n == 0 {
-            break;
+fn available_disk_bytes(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) } == 0 {
+            let avail = (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64);
+            return Some(avail);
         }
-        hasher.update(&buf[..n]);
+        None
     }
-    let digest = hasher.finalize();
-    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut free_caller = 0_u64;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free_caller,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        (ok != 0).then_some(free_caller)
+    }
+}
+
+async fn rename_with_retry(src: &Path, dst: &Path) -> Result<(), AppError> {
+    let delays_ms = [150_u64, 300, 500, 800, 1000];
+    let mut last_err = None;
+    for attempt in 0..=delays_ms.len() {
+        #[cfg(target_os = "windows")]
+        if dst.exists() {
+            let _ = tokio::fs::remove_file(dst).await;
+        }
+        match tokio::fs::rename(src, dst).await {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < delays_ms.len() {
+                    tokio::time::sleep(Duration::from_millis(delays_ms[attempt])).await;
+                }
+            }
+        }
+    }
+    Err(AppError::io(
+        dst,
+        last_err.unwrap_or_else(|| std::io::Error::other("rename failed")),
+    ))
 }
 
 fn sha256_sidecar_matches(
@@ -445,6 +504,11 @@ where
     Ok(())
 }
 
+enum GgufTransferProgress {
+    Download(u64, u64),
+    Verify(u64, u64),
+}
+
 async fn download_single_gguf_from_base<F>(
     client: &reqwest::Client,
     req_spec: &GgufTransferRequest<'_>,
@@ -452,7 +516,7 @@ async fn download_single_gguf_from_base<F>(
     on_progress: &mut F,
 ) -> Result<(), AppError>
 where
-    F: FnMut(u64, u64),
+    F: FnMut(GgufTransferProgress),
 {
     let url = req_spec.url;
     let final_path = req_spec.final_path;
@@ -484,10 +548,15 @@ where
         }
     };
 
-    if resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE
-        && expected_size > 0
-        && offset == expected_size
-    {
+    let mut emit_dl = |done, total| on_progress(GgufTransferProgress::Download(done, total));
+    if resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        if expected_size > 0 && offset == expected_size {
+        } else {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(AppError::Message(format!(
+                "GGUF server rejected byte range (HTTP 416) for '{url}'; reset partial file"
+            )));
+        }
     } else if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
         let mut file = tokio::fs::OpenOptions::new()
             .create(true)
@@ -505,7 +574,7 @@ where
                 total_all_bytes,
             },
             cancel,
-            on_progress,
+            &mut emit_dl,
         )
         .await?;
     } else if resp.status().is_success() {
@@ -522,7 +591,7 @@ where
                 total_all_bytes,
             },
             cancel,
-            on_progress,
+            &mut emit_dl,
         )
         .await?;
     } else {
@@ -533,7 +602,10 @@ where
     }
 
     if let Some(expected) = expected_sha256 {
-        let actual = sha256_file_hex(&part_path).await?;
+        let actual = sha256_file_hex_cancellable(&part_path, expected_size, cancel, |h, t| {
+            on_progress(GgufTransferProgress::Verify(h, t));
+        })
+        .await?;
         if !actual.eq_ignore_ascii_case(expected) {
             let _ = tokio::fs::remove_file(&part_path).await;
             return Err(AppError::Message(format!(
@@ -545,9 +617,6 @@ where
         let _ = tokio::fs::write(&sidecar, expected).await;
     }
 
-    tokio::fs::rename(&part_path, final_path)
-        .await
-        .map_err(|e| AppError::io(final_path, e))?;
     Ok(())
 }
 
@@ -567,13 +636,14 @@ where
         return Err(AppError::Message("Deploy cancelled by user".to_string()));
     }
 
-    let client = build_external_http_client(Duration::from_secs(3600));
+    let meta_client = build_metadata_http_client();
+    let stream_client = build_streaming_http_client();
     let bases = default_hf_bases(bases_override);
     let clean_repo = validate_hf_repo_id(repo)?;
 
     on_progress(Some(18.0), &format!("Resolving GGUF files in {clean_repo}"));
     let (primary_base, files) =
-        resolve_gguf_files(&client, &bases, clean_repo, file_pattern, cancel).await?;
+        resolve_gguf_files(&meta_client, &bases, clean_repo, file_pattern, cancel).await?;
 
     let target_dir = managed_model_dir(model_id, recipe_id);
     tokio::fs::create_dir_all(&target_dir)
@@ -581,6 +651,33 @@ where
         .map_err(|e| AppError::io(&target_dir, e))?;
 
     let total_bytes: u64 = files.iter().map(|f| f.size).sum();
+    let mut remaining_bytes: u64 = 0;
+    for file in &files {
+        let rel = validate_safe_rel_path(&file.path)?;
+        let file_name = rel.rsplit('/').next().unwrap_or(rel);
+        let final_path = target_dir.join(sanitize_slug(file_name));
+        if sha256_sidecar_matches(&final_path, file.sha256.as_deref(), file.size) {
+            continue;
+        }
+        let part_len = std::fs::metadata(final_path.with_extension("gguf.part"))
+            .map(|m| m.len().min(file.size))
+            .unwrap_or(0);
+        remaining_bytes = remaining_bytes.saturating_add(file.size.saturating_sub(part_len));
+    }
+    if remaining_bytes > 0 {
+        if let Some(avail) = available_disk_bytes(&target_dir) {
+            let required = remaining_bytes.saturating_add(2 * GIB_BYTES);
+            if avail < required {
+                return Err(AppError::Message(format!(
+                    "Insufficient local disk space in {}: need ~{:.1} GB (including 2 GB headroom), only {:.1} GB free",
+                    target_dir.display(),
+                    required as f64 / GIB_BYTES as f64,
+                    avail as f64 / GIB_BYTES as f64
+                )));
+            }
+        }
+    }
+
     let mut completed_before: u64 = 0;
     let mut first_shard_path: Option<PathBuf> = None;
 
@@ -613,9 +710,9 @@ where
 
         let mut last_err = None;
         let mut ok = false;
-        for base in &ordered_bases {
+        let retry_delays_ms = [500_u64, 1500, 3000];
+        'bases: for base in &ordered_bases {
             let download_url = format!("{base}/{clean_repo}/resolve/main/{rel}");
-            let label = format!("Downloading {safe_name}");
             let transfer_req = GgufTransferRequest {
                 url: &download_url,
                 final_path: &final_path,
@@ -624,30 +721,62 @@ where
                 completed_before,
                 total_all_bytes: total_bytes,
             };
-            match download_single_gguf_from_base(
-                &client,
-                &transfer_req,
-                cancel,
-                &mut |done, total| {
-                    let pct = if total > 0 {
-                        Some((20.0 + ((done as f64) / (total as f64)) * 60.0).min(80.0))
-                    } else {
-                        None
-                    };
-                    on_progress(pct, &label);
-                },
-            )
-            .await
-            {
-                Ok(()) => {
-                    ok = true;
-                    break;
-                }
-                Err(err) => {
-                    if cancel.is_cancelled() {
-                        return Err(err);
+            for attempt in 0..=retry_delays_ms.len() {
+                match download_single_gguf_from_base(
+                    &stream_client,
+                    &transfer_req,
+                    cancel,
+                    &mut |ev| match ev {
+                        GgufTransferProgress::Download(done, total) => {
+                            let pct = if total > 0 {
+                                Some((20.0 + ((done as f64) / (total as f64)) * 60.0).min(80.0))
+                            } else {
+                                None
+                            };
+                            let label = if total > 0 {
+                                format!(
+                                    "Downloading {safe_name} ({:.1} / {:.1} GB)",
+                                    done as f64 / GIB_BYTES as f64,
+                                    total as f64 / GIB_BYTES as f64
+                                )
+                            } else {
+                                format!("Downloading {safe_name}")
+                            };
+                            on_progress(pct, &label);
+                        }
+                        GgufTransferProgress::Verify(hashed, shard_total) => {
+                            let msg = if shard_total > 0 {
+                                format!(
+                                    "Verifying {safe_name} ({:.0}%)",
+                                    ((hashed as f64 / shard_total as f64) * 100.0).min(100.0)
+                                )
+                            } else {
+                                format!("Verifying {safe_name}")
+                            };
+                            on_progress(None, &msg);
+                        }
+                    },
+                )
+                .await
+                {
+                    Ok(()) => {
+                        ok = true;
+                        break 'bases;
                     }
-                    last_err = Some(err);
+                    Err(err) => {
+                        if cancel.is_cancelled() {
+                            return Err(err);
+                        }
+                        last_err = Some(err);
+                        if attempt < retry_delays_ms.len() {
+                            tokio::select! {
+                                _ = cancel.cancelled() => {
+                                    return Err(AppError::Message("Deploy cancelled by user".to_string()));
+                                }
+                                _ = tokio::time::sleep(Duration::from_millis(retry_delays_ms[attempt])) => {}
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -656,10 +785,58 @@ where
                 AppError::Message(format!("Failed downloading GGUF shard '{rel}'"))
             }));
         }
+
+        let part_path = final_path.with_extension("gguf.part");
+        if part_path.exists() {
+            rename_with_retry(&part_path, &final_path).await?;
+        }
         completed_before = completed_before.saturating_add(file.size);
     }
 
     first_shard_path.ok_or_else(|| {
         AppError::Message(format!("No GGUF shards were resolved for '{clean_repo}'"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_matching_gguf_prefers_single_shortest_match_when_unsplit() {
+        let entries = vec![
+            HfTreeEntry {
+                entry_type: "file".to_string(),
+                path: "Qwen3-8B-Q4_K_M-extra-imatrix.gguf".to_string(),
+                size: 4_800_000_000,
+                lfs: None,
+            },
+            HfTreeEntry {
+                entry_type: "file".to_string(),
+                path: "Qwen3-8B-Q4_K_M.gguf".to_string(),
+                size: 4_700_000_000,
+                lfs: None,
+            },
+        ];
+        let unsplit = collect_matching_gguf(&entries, "*q4_k_m*.gguf");
+        assert_eq!(unsplit.len(), 1);
+        assert_eq!(unsplit[0].path, "Qwen3-8B-Q4_K_M.gguf");
+
+        let split_entries = vec![
+            HfTreeEntry {
+                entry_type: "file".to_string(),
+                path: "Model-Q4_K_M-00001-of-00002.gguf".to_string(),
+                size: 2_500_000_000,
+                lfs: None,
+            },
+            HfTreeEntry {
+                entry_type: "file".to_string(),
+                path: "Model-Q4_K_M-00002-of-00002.gguf".to_string(),
+                size: 2_500_000_000,
+                lfs: None,
+            },
+        ];
+        let split = collect_matching_gguf(&split_entries, "*q4_k_m*.gguf");
+        assert_eq!(split.len(), 2);
+    }
 }

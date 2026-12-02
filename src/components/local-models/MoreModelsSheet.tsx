@@ -1,7 +1,11 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Search } from "lucide-react";
-import type { DiscoverModel, FitStatus } from "@/lib/api/localModels";
+import type {
+  DeviceNode,
+  DiscoverModel,
+  FitStatus,
+} from "@/lib/api/localModels";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -40,6 +44,7 @@ interface MoreModelsSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   models: DiscoverModel[];
+  device?: DeviceNode;
   onSelectInstall: (model: DiscoverModel) => void;
   onManageInstalled: (sourceId: string) => void;
 }
@@ -48,6 +53,7 @@ export function MoreModelsSheet({
   open,
   onOpenChange,
   models,
+  device,
   onSelectInstall,
   onManageInstalled,
 }: MoreModelsSheetProps) {
@@ -138,7 +144,16 @@ export function MoreModelsSheet({
                     ·{" "}
                     {t("localModels.discover.speedMetric", {
                       speed: Math.round(model.estDecodeTokS),
-                    })}
+                    })}{" "}
+                    ·{" "}
+                    {device && model.fitStatus !== "fit"
+                      ? t("localModels.more.memoryNeededVsAvailable", {
+                          needed: model.estVramGbAt64k.toFixed(1),
+                          available: device.memoryPoolGb.toFixed(1),
+                        })
+                      : t("localModels.discover.memoryMetric", {
+                          gb: model.estVramGbAt64k.toFixed(1),
+                        })}
                   </div>
                 </div>
 

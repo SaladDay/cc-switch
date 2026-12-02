@@ -2,7 +2,8 @@ use tauri::{AppHandle, State};
 
 use crate::local_models::types::{
     BindToolsRequest, BindToolsResult, DeployRequest, DeployStartResponse, DeviceNodeDto,
-    LocalModelsOverview, RemoveServiceRequest, SshScanRequest, SshScanResult,
+    LocalModelsOverview, LocalServiceTestResult, RemoveServiceRequest, SshScanRequest,
+    SshScanResult,
 };
 use crate::store::AppState;
 
@@ -97,7 +98,7 @@ pub async fn local_models_start_service(
 ) -> Result<(), String> {
     state
         .local_models
-        .start_service(&source_id)
+        .start_service(state.inner(), &source_id)
         .await
         .map_err(|e| e.to_string())
 }
@@ -109,7 +110,7 @@ pub async fn local_models_stop_service(
 ) -> Result<(), String> {
     state
         .local_models
-        .stop_service(&source_id)
+        .stop_service(state.inner(), &source_id)
         .await
         .map_err(|e| e.to_string())
 }
@@ -147,6 +148,18 @@ pub async fn local_models_bind_tools(
     state
         .local_models
         .bind_tools(state.inner(), request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn local_models_test_service(
+    state: State<'_, AppState>,
+    source_id: String,
+) -> Result<LocalServiceTestResult, String> {
+    state
+        .local_models
+        .test_service(state.inner(), &source_id)
         .await
         .map_err(|e| e.to_string())
 }

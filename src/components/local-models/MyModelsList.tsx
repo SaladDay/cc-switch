@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { SlidersHorizontal } from "lucide-react";
+import { Loader2, SlidersHorizontal } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import type {
   BindableAppId,
@@ -45,30 +45,37 @@ function getServiceStatusMeta(status: ServiceStatus) {
       return {
         isActive: true,
         dotClass: "bg-success",
+        badgeClass: "text-fg-3",
         labelKey: "localModels.status.running" as const,
       };
     case "external":
       return {
         isActive: true,
         dotClass: "bg-success",
+        badgeClass: "text-fg-3",
         labelKey: "localModels.status.external" as const,
       };
     case "stopped":
       return {
         isActive: false,
         dotClass: "bg-fg-3 opacity-60",
+        badgeClass: "text-fg-3",
         labelKey: "localModels.status.stopped" as const,
       };
     case "tunnelDisconnected":
       return {
         isActive: false,
         dotClass: "bg-warning",
+        badgeClass:
+          "rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-text",
         labelKey: "localModels.status.tunnelDisconnected" as const,
       };
     case "error":
       return {
         isActive: false,
         dotClass: "bg-danger",
+        badgeClass:
+          "rounded-full bg-danger-soft px-2 py-0.5 text-[11px] font-medium text-danger-text",
         labelKey: "localModels.status.error" as const,
       };
     default: {
@@ -80,6 +87,7 @@ function getServiceStatusMeta(status: ServiceStatus) {
 
 interface MyModelsListProps {
   services: LocalService[];
+  busySourceIds?: Set<string>;
   onBindTools: (service: LocalService) => void;
   onStartService: (sourceId: string) => void;
   onOpenDetail: (service: LocalService) => void;
@@ -88,6 +96,7 @@ interface MyModelsListProps {
 
 export function MyModelsList({
   services,
+  busySourceIds,
   onBindTools,
   onStartService,
   onOpenDetail,
@@ -135,7 +144,9 @@ export function MyModelsList({
                           {t("localModels.ssh.badge")}
                         </span>
                       )}
-                      <span className="text-caption text-fg-3">
+                      <span
+                        className={cn("text-caption", statusMeta.badgeClass)}
+                      >
                         {t(statusMeta.labelKey)}
                       </span>
                       {service.needsContextUpgrade && (
@@ -167,6 +178,7 @@ export function MyModelsList({
                     <Button
                       variant={index === 0 ? "solid" : "neutral"}
                       size="compact"
+                      disabled={busySourceIds?.has(service.sourceId)}
                       onClick={() => onBindTools(service)}
                       data-testid={`bind-service-${service.sourceId}`}
                     >
@@ -174,12 +186,18 @@ export function MyModelsList({
                     </Button>
                   ) : (
                     <Button
-                      variant={index === 0 ? "solid" : "neutral"}
+                      variant="solid"
                       size="compact"
+                      disabled={busySourceIds?.has(service.sourceId)}
                       onClick={() => onStartService(service.sourceId)}
                       data-testid={`start-service-${service.sourceId}`}
                     >
-                      {t("localModels.actions.start")}
+                      {busySourceIds?.has(service.sourceId) && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      {service.status === "tunnelDisconnected"
+                        ? t("localModels.actions.reconnectTunnel")
+                        : t("localModels.actions.start")}
                     </Button>
                   )}
 

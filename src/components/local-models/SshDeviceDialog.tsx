@@ -46,6 +46,7 @@ export function SshDeviceDialog({
   const [hfEndpoint, setHfEndpoint] = useState("");
   const [scanned, setScanned] = useState<DeviceNode | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -57,6 +58,7 @@ export function SshDeviceDialog({
       setHfEndpoint("");
       setScanned(null);
       setScanError(null);
+      setSaveError(null);
     }
   }, [open]);
 
@@ -70,12 +72,22 @@ export function SshDeviceDialog({
 
   const handleProbe = async () => {
     setScanError(null);
+    setSaveError(null);
     setScanned(null);
     try {
       const dev = await onScan(buildRequest());
       setScanned(dev);
     } catch (err) {
       setScanError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSave = async () => {
+    setSaveError(null);
+    try {
+      await onSave(buildRequest());
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -95,8 +107,13 @@ export function SshDeviceDialog({
               <Input
                 id="ssh-target-input"
                 value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder="user@gpu-server"
+                onChange={(e) => {
+                  setTarget(e.target.value);
+                  setScanned(null);
+                  setScanError(null);
+                  setSaveError(null);
+                }}
+                placeholder={t("localModels.ssh.targetPlaceholder")}
               />
               <Button
                 variant="neutral"
@@ -112,6 +129,9 @@ export function SshDeviceDialog({
                 )}
               </Button>
             </div>
+            <p className="text-caption text-fg-3">
+              {t("localModels.ssh.targetHint")}
+            </p>
           </div>
 
           <div className="space-y-1.5">
@@ -198,10 +218,10 @@ export function SshDeviceDialog({
             </div>
           )}
 
-          {scanError && (
+          {(scanError || saveError) && (
             <div className="flex items-start gap-2 rounded-control bg-danger-soft px-3 py-2 text-caption text-danger-text">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span className="break-words">{scanError}</span>
+              <span className="break-words">{saveError ?? scanError}</span>
             </div>
           )}
         </div>
@@ -218,7 +238,7 @@ export function SshDeviceDialog({
             variant="solid"
             size="compact"
             disabled={!target.trim() || isSaving}
-            onClick={() => onSave(buildRequest())}
+            onClick={() => void handleSave()}
             data-testid="ssh-save-btn"
           >
             {t("localModels.ssh.save")}

@@ -68,6 +68,14 @@ fn decide(body: &Value, provider: &Provider, base_url: &str) -> (EffortPlan, &'s
     if is_managed_account(provider, base_url) {
         return (EffortPlan::Unchanged, "managed-account");
     }
+    if provider
+        .meta
+        .as_ref()
+        .and_then(|m| m.local_source.as_ref())
+        .is_some()
+    {
+        return (EffortPlan::Omit, "local-model");
+    }
     if is_known_non_reasoning_model(model) {
         return (EffortPlan::Omit, "non-reasoning-model");
     }

@@ -61,7 +61,8 @@ use crate::store::AppState;
 use backend::{InProcessLocalBackend, LocalModelHostBackend};
 use types::{
     BindToolsRequest, BindToolsResult, DeployRequest, DeployStartResponse, DeviceNodeDto,
-    LocalModelsOverview, RemoveServiceRequest, SshScanRequest, SshScanResult,
+    LocalModelsOverview, LocalServiceTestResult, RemoveServiceRequest, SshScanRequest,
+    SshScanResult,
 };
 
 pub struct LocalModelsService {
@@ -114,12 +115,20 @@ impl LocalModelsService {
         self.backend.cancel_deploy(job_id).await
     }
 
-    pub async fn start_service(&self, source_id: &str) -> Result<(), AppError> {
-        self.backend.start_service(source_id).await
+    pub async fn start_service(&self, state: &AppState, source_id: &str) -> Result<(), AppError> {
+        self.backend.start_service(state, source_id).await
     }
 
-    pub async fn stop_service(&self, source_id: &str) -> Result<(), AppError> {
-        self.backend.stop_service(source_id).await
+    pub async fn stop_service(&self, state: &AppState, source_id: &str) -> Result<(), AppError> {
+        self.backend.stop_service(state, source_id).await
+    }
+
+    pub async fn test_service(
+        &self,
+        state: &AppState,
+        source_id: &str,
+    ) -> Result<LocalServiceTestResult, AppError> {
+        self.backend.test_service(state, source_id).await
     }
 
     pub async fn remove_service(
@@ -140,6 +149,10 @@ impl LocalModelsService {
         req: BindToolsRequest,
     ) -> Result<BindToolsResult, AppError> {
         self.backend.bind_tools(state, req).await
+    }
+
+    pub async fn reconcile_on_startup(&self, state: AppState) {
+        self.backend.reconcile_on_startup(state).await;
     }
 
     pub async fn shutdown_non_keepalive(&self) {

@@ -7,10 +7,12 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BindToolsDialog } from "@/components/local-models/BindToolsDialog";
 import { DeployProgressSheet } from "@/components/local-models/DeployProgressSheet";
 import { InstallRecipeSheet } from "@/components/local-models/InstallRecipeSheet";
 import { LocalModelsPage } from "@/components/local-models/LocalModelsPage";
 import { MyModelsList } from "@/components/local-models/MyModelsList";
+import { RemoveModelDialog } from "@/components/local-models/RemoveModelDialog";
 import { ServiceDetailSheet } from "@/components/local-models/ServiceDetailSheet";
 import {
   localModelsApi,
@@ -49,6 +51,7 @@ function makeInstallOption(
     fitStatus,
     safeContextTokens: 65536,
     estDecodeTokS,
+    estVramGbAt64k: weightGb,
     kvDtype: "q8",
   };
 }
@@ -614,5 +617,204 @@ describe("LocalModelsPage", () => {
       screen.getByText("localModels.detail.externalGpuInUse"),
     ).toBeInTheDocument();
     expect(screen.getByText("GPU 0")).toBeInTheDocument();
+  });
+
+  it("hydrates activeDeploys banner, disables invalid install options, shows deploy retry/bound chips, supports local llama.cpp weight removal, and shows Reconnect tunnel", async () => {
+    vi.spyOn(localModelsApi, "getOverview").mockResolvedValue({
+      ...MOCK_OVERVIEW,
+      activeDeploys: [
+        {
+          jobId: "bg-job-1",
+          modelId: "qwen3-8b",
+          recipeId: "llamacpp-q4km",
+          engine: "llama_cpp",
+          sourceId: "ccs-local:llama_cpp-local-qwen3-8b",
+          stage: "downloading",
+          progressPct: 48,
+          message: "2.3 / 4.8 GB",
+          error: null,
+        },
+      ],
+    });
+
+    renderPage();
+    const banner = await screen.findByTestId("active-deploy-banner");
+    expect(banner).toHaveTextContent("qwen3-8b");
+    expect(banner).toHaveTextContent("48%");
+
+    const noFitModel: DiscoverModel = {
+      ...MOCK_OVERVIEW.discoverModels[1],
+      recommendedRecipeId: "ollama-q4",
+      installOptions: [
+        {
+          ...makeInstallOption(
+            "ollama-q4",
+            "ollama",
+            "Q4_K_M",
+            5.0,
+            25.8,
+            "noFit",
+          ),
+          engineInstalled: false,
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <InstallRecipeSheet
+        open
+        onOpenChange={vi.fn()}
+        model={noFitModel}
+        deviceId="local"
+        deviceKind="local"
+        isSubmitting={false}
+        onConfirmDeploy={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("confirm-deploy-btn")).toBeDisabled();
+    expect(
+      screen.getByText("localModels.install.noFitDisabledHint"),
+    ).toBeInTheDocument();
+
+    const manualModel: DiscoverModel = {
+      ...MOCK_OVERVIEW.discoverModels[1],
+      recommendedRecipeId: "ollama-q4",
+      installOptions: [
+        {
+          ...makeInstallOption(
+            "ollama-q4",
+            "ollama",
+            "Q4_K_M",
+            5.0,
+            25.8,
+            "fit",
+          ),
+          engineInstalled: false,
+        },
+      ],
+    };
+    rerender(
+      <InstallRecipeSheet
+        open
+        onOpenChange={vi.fn()}
+        model={manualModel}
+        deviceId="local"
+        deviceKind="local"
+        isSubmitting={false}
+        onConfirmDeploy={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("confirm-deploy-btn")).toBeDisabled();
+    expect(
+      screen.getByText("localModels.install.requiresManualEngineHint"),
+    ).toBeInTheDocument();
+
+    const onRetryDeploy = vi.fn();
+    const onTestService = vi.fn().mockResolvedValue({
+      ok: true,
+      latencyMs: 31,
+      replyPreview: "hello",
+    });
+
+    const deployView = render(
+      <DeployProgressSheet
+        open
+        onOpenChange={vi.fn()}
+        progress={{
+          jobId: "job-fail-1",
+          modelId: "qwen3-8b",
+          recipeId: "llamacpp-q4km",
+          engine: "llama_cpp",
+          sourceId: "ccs-local:llama_cpp-local-qwen3-8b",
+          stage: "failed",
+          progressPct: 42,
+          message: null,
+          error: "Disk full",
+        }}
+        onCancelDeploy={vi.fn()}
+        onBindAfterReady={vi.fn()}
+        onRetryDeploy={onRetryDeploy}
+        onTestService={onTestService}
+      />,
+    );
+    expect(screen.getByText("42%")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("retry-deploy-btn"));
+    expect(onRetryDeploy).toHaveBeenCalledTimes(1);
+
+    deployView.rerender(
+      <DeployProgressSheet
+        open
+        onOpenChange={vi.fn()}
+        progress={{
+          jobId: "job-ready-1",
+          modelId: "qwen3-8b",
+          recipeId: "llamacpp-q4km",
+          engine: "llama_cpp",
+          sourceId: "ccs-local:llama_cpp-local-qwen3-8b",
+          stage: "ready",
+          progressPct: 100,
+          message: null,
+          error: null,
+          boundTools: ["claude"],
+        }}
+        onCancelDeploy={vi.fn()}
+        onBindAfterReady={vi.fn()}
+        onViewMyModels={vi.fn()}
+        onTestService={onTestService}
+      />,
+    );
+    expect(
+      screen.getByText("localModels.deploy.autoBoundLabel"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("deploy-test-service-btn"));
+    await waitFor(() => {
+      expect(onTestService).toHaveBeenCalledWith(
+        "ccs-local:llama_cpp-local-qwen3-8b",
+      );
+    });
+    expect(await screen.findByText("hello")).toBeInTheDocument();
+
+    const localLlamaService: LocalService = {
+      ...MOCK_OVERVIEW.services[0],
+      sourceId: "ccs-local:llamacpp-local-qwen3-8b",
+      engine: "llama_cpp",
+      isRemote: false,
+      status: "tunnelDisconnected",
+      boundTools: [
+        { appType: "claude", providerId: "local-claude", isCurrent: true },
+      ],
+    };
+    render(
+      <>
+        <RemoveModelDialog
+          open
+          onOpenChange={vi.fn()}
+          service={localLlamaService}
+          isSubmitting={false}
+          onConfirm={vi.fn()}
+        />
+        <BindToolsDialog
+          open
+          onOpenChange={vi.fn()}
+          service={localLlamaService}
+          isSubmitting={false}
+          onConfirm={vi.fn()}
+        />
+        <MyModelsList
+          services={[localLlamaService]}
+          onBindTools={vi.fn()}
+          onStartService={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onNavigateToApp={vi.fn()}
+        />
+      </>,
+    );
+    expect(
+      screen.getByText("localModels.remove.deleteWeights"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("confirm-bind-tools-btn")).toBeDisabled();
+    expect(
+      screen.getByTestId(`start-service-${localLlamaService.sourceId}`),
+    ).toHaveTextContent("localModels.actions.reconnectTunnel");
   });
 });

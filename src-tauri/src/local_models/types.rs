@@ -155,6 +155,8 @@ pub struct LocalModelsOverview {
     pub devices: Vec<DeviceNodeDto>,
     pub discover_models: Vec<DiscoverModelDto>,
     pub services: Vec<LocalServiceDto>,
+    #[serde(default)]
+    pub active_deploys: Vec<DeployProgressEvent>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -224,6 +226,8 @@ pub struct ModelInstallOptionDto {
     pub fit_status: FitStatus,
     pub safe_context_tokens: u32,
     pub est_decode_tok_s: f64,
+    #[serde(default)]
+    pub est_vram_gb_at_64k: f64,
     pub kv_dtype: String,
 }
 
@@ -331,6 +335,21 @@ pub struct DeployProgressEvent {
     pub progress_pct: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bound_tools: Vec<BindableAppId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalServiceTestResult {
+    pub ok: bool,
+    pub latency_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_preview: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

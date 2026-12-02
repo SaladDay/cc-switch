@@ -5337,6 +5337,14 @@
       "vllm": "vLLM",
       "sglang": "SGLang"
     },
+    "engineDesc": {
+      "ollama": "인기 있는 로컬 모델 실행기",
+      "mlx": "macOS Apple Silicon 전용 네이티브 가속 엔진",
+      "llama_cpp": "설정이 필요 없고 자동으로 설치되는 휴대용 엔진",
+      "lm_studio": "데스크톱 GUI 로컬 모델 실행기",
+      "vllm": "원격 GPU 컨테이너용 고처리량 vLLM 엔진",
+      "sglang": "원격 GPU 컨테이너용 고속 SGLang 엔진"
+    },
     "actions": {
       "refresh": "새로고침",
       "install": "설치",
@@ -5344,6 +5352,7 @@
       "useModel": "도구에 연결",
       "bindTools": "도구 연결",
       "start": "시작",
+      "reconnectTunnel": "터널 재연결",
       "stop": "중지",
       "remove": "제거",
       "details": "상세 정보"
@@ -5366,15 +5375,21 @@
       "title": "모델 탐색",
       "fitsTitle": "호환 모델",
       "moreButton": "더 많은 모델",
-      "empty": "이 기기의 메모리에 맞는 모델이 없습니다. 기기를 변경하거나 전체 모델을 확인해 보세요.",
+      "empty": "이 기기의 메모리에 맞는 모델이 없습니다. SSH GPU 머신을 추가하거나 전체 모델을 확인해 보세요.",
+      "detectedMemory": "감지된 사용 가능 메모리: {{gb}} GB",
       "moreCount": "전체 {{count}}개 모델",
       "scoreMetric": "코딩 {{score}}",
       "speedMetric": "약 {{speed}} tok/s",
-      "memoryMetric": "약 {{gb}} GB"
+      "memoryMetric": "약 {{gb}} GB 메모리",
+      "vramMetric": "약 {{gb}} GB VRAM"
     },
     "install": {
       "engineLabel": "런타임 선택",
       "autoInstallEngine": "{{engine}} 자동 설치",
+      "requiresManualEngine": "{{engine}} 먼저 설치 필요",
+      "requiresManualEngineHint": "이 컴퓨터에 {{engine}}을(를) 먼저 설치하거나 자동 설정되는 llama.cpp를 선택하세요.",
+      "noFitDisabledHint": "이 기기의 사용 가능한 메모리 또는 VRAM이 부족합니다.",
+      "memoryBudget": "필요 약 {{needed}} GB / 사용 가능 {{available}} GB",
       "sshContainerHint": "SSH 머신의 GPU 컨테이너에서 실행되며 로컬 터널을 통해 연결됩니다.",
       "sshRemoteHint": "SSH 머신에 배포되며 로컬 터널을 통해 연결됩니다.",
       "bindAfterInstall": "설치 후 자동 연결",
@@ -5391,12 +5406,19 @@
       "stageReady": "준비 완료",
       "stageFailed": "배포 실패",
       "stageCancelled": "배포 취소됨",
-      "cancel": "취소"
+      "cancel": "취소",
+      "retry": "다시 시도",
+      "autoBoundLabel": "자동으로 연결된 도구",
+      "viewMyModels": "내 모델 보기",
+      "viewProgress": "진행 상황 보기",
+      "backgroundReadyToast": "백그라운드 모델 배포가 완료되었습니다"
     },
     "detail": {
       "engine": "Runtime",
       "status": "Status",
+      "contextWindow": "컨텍스트 크기",
       "diskSize": "Model size",
+      "boundTools": "연결된 도구",
       "advanced": "Advanced connection info",
       "endpoint": "Endpoint URL",
       "servedName": "Model identifier",
@@ -5404,17 +5426,25 @@
       "gpuIndices": "할당된 GPU",
       "externalGpuInUse": "외부 GPU 사용 중"
     },
+    "test": {
+      "sectionTitle": "빠른 상태 테스트",
+      "button": "모델 테스트",
+      "success": "응답 정상 ({{ms}} ms)",
+      "failed": "모델 테스트 실패"
+    },
     "more": {
       "title": "All Models",
       "searchPlaceholder": "Search models...",
       "filterAll": "All",
-      "filterFitOnly": "Fits my device"
+      "filterFitOnly": "Fits my device",
+      "memoryNeededVsAvailable": "필요 약 {{needed}} GB / 사용 가능 {{available}} GB"
     },
     "bind": {
       "title": "{{name}} 도구 연결",
       "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
       "confirm": "연결 적용",
       "success": "선택한 도구에 로컬 모델을 연결했습니다",
+      "unboundSuccess": "모든 도구에서 로컬 모델 연결을 해제했습니다",
       "unsupported": "지원 예정",
       "proxyAutoEnableNotice": "프로토콜 변환 및 KV 캐시 유지를 위해 CC Switch 로컬 프록시를 자동으로 통해 연결됩니다."
     },
@@ -5422,8 +5452,14 @@
       "addButton": "SSH 머신 추가",
       "badge": "SSH",
       "remove": "SSH 머신 제거",
+      "removeConfirmTitle": "{{name}}을(를) 제거할까요?",
+      "removeConfirmMessage": "기기 목록에서 이 SSH 머신을 제거합니다. 기존 원격 모델은 별도로 제거할 때까지 유지됩니다.",
+      "removed": "SSH 머신이 제거되었습니다",
       "dialogTitle": "SSH 머신 추가",
       "targetLabel": "SSH target",
+      "targetPlaceholder": "ssh user@gpu-server -p 2222 또는 user@gpu-server:2222",
+      "targetHint": "user@host, user@host:port, ssh:// 또는 ssh 명령어 전체를 붙여넣을 수 있습니다.",
+      "unreachableBanner": "이 SSH 머신에 연결할 수 없습니다. 네트워크나 키 설정을 확인한 후 새로고침하세요.",
       "nameLabel": "Display name (optional)",
       "namePlaceholder": "Lab GPU server",
       "probe": "연결 테스트",
@@ -5436,6 +5472,10 @@
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace 미러 엔드포인트",
       "hfEndpointPlaceholder": "https://hf-mirror.com"
+    },
+    "errors": {
+      "loadFailed": "로컬 모델 목록을 불러오지 못했습니다",
+      "serviceNotFound": "새로고침 후 해당 모델 서비스를 찾을 수 없습니다"
     },
     "remove": {
       "title": "{{name}} 제거",

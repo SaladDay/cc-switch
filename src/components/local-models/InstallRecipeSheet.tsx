@@ -76,10 +76,10 @@ function getFitStatusMeta(fitStatus: FitStatus) {
 
 function isAutoInstallableLocalEngine(engine: LocalEngine): boolean {
   switch (engine) {
-    case "ollama":
-    case "mlx":
     case "llama_cpp":
       return true;
+    case "ollama":
+    case "mlx":
     case "lm_studio":
     case "vllm":
     case "sglang":

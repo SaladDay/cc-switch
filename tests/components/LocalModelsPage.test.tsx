@@ -443,12 +443,23 @@ describe("LocalModelsPage", () => {
     const onConfirmDeploy = vi.fn();
     const model: DiscoverModel = {
       ...MOCK_OVERVIEW.discoverModels[1],
-      recommendedEngine: "ollama",
-      recommendedRecipeId: "ollama-q4",
+      recommendedEngine: "llama_cpp",
+      recommendedRecipeId: "llamacpp-q4km",
       installOptions: [
+        {
+          ...makeInstallOption(
+            "llamacpp-q4km",
+            "llama_cpp",
+            "Q4_K_M",
+            4.7,
+            32.0,
+          ),
+          engineInstalled: false,
+        },
         {
           ...makeInstallOption("ollama-q4", "ollama", "Q4_K_M", 5.0, 25.8),
           engineInstalled: false,
+          recommended: false,
         },
         {
           ...makeInstallOption("lmstudio-q4", "lm_studio", "Q4_K_M", 5.0, 22.0),
@@ -470,9 +481,10 @@ describe("LocalModelsPage", () => {
       />,
     );
 
-    expect(screen.getByTestId("auto-install-hint-ollama-q4")).toHaveTextContent(
-      "localModels.install.autoInstallEngine",
-    );
+    expect(
+      screen.getByTestId("auto-install-hint-llamacpp-q4km"),
+    ).toHaveTextContent("localModels.install.autoInstallEngine");
+    expect(screen.queryByTestId("auto-install-hint-ollama-q4")).toBeNull();
     expect(screen.queryByTestId("auto-install-hint-lmstudio-q4")).toBeNull();
     expect(screen.queryByTestId("ssh-remote-deploy-note")).toBeNull();
 
@@ -483,7 +495,7 @@ describe("LocalModelsPage", () => {
     expect(onConfirmDeploy).toHaveBeenCalledWith({
       deviceId: "local",
       modelId: "qwen3-8b",
-      recipeId: "ollama-q4",
+      recipeId: "llamacpp-q4km",
       bindTools: ["claude"],
       keepAlive: true,
     });

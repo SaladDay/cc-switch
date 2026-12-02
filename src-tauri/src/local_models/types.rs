@@ -14,6 +14,8 @@ pub enum DeviceKind {
 pub enum HardwareVendor {
     Apple,
     Nvidia,
+    Amd,
+    Intel,
     Cpu,
 }
 
@@ -163,6 +165,10 @@ pub struct GpuDescriptorDto {
     pub free_vram_gb: f64,
     #[serde(default)]
     pub in_use_by_external: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

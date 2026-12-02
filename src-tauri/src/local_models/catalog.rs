@@ -8,8 +8,8 @@ use super::domain::{
     estimate_vram, ContextTokens, EngineRuntimeClass, GpuSlot, KvArch, KvDtype, GIB_BYTES,
 };
 use super::types::{
-    DeviceNodeDto, DiscoverModelDto, FitStatus, HardwareVendor, LocalEngine, LocalServiceDto,
-    ModelInstallOptionDto,
+    DeviceKind, DeviceNodeDto, DiscoverModelDto, FitStatus, HardwareVendor, LocalEngine,
+    LocalServiceDto, ModelInstallOptionDto,
 };
 
 const CATALOG_JSON: &str = include_str!("../../resources/local_models_catalog.v1.json");
@@ -295,35 +295,61 @@ pub fn match_catalog_model_id_by_served_name(served_name: &str) -> Option<String
     None
 }
 
-const fn engine_compatible_with_device(engine: LocalEngine, vendor: HardwareVendor) -> bool {
-    match vendor {
-        HardwareVendor::Apple => matches!(
-            engine,
-            LocalEngine::Mlx | LocalEngine::Ollama | LocalEngine::LlamaCpp | LocalEngine::LmStudio
-        ),
-        HardwareVendor::Nvidia => matches!(
-            engine,
-            LocalEngine::Vllm
-                | LocalEngine::Sglang
-                | LocalEngine::Ollama
-                | LocalEngine::LlamaCpp
-                | LocalEngine::LmStudio
-        ),
-        HardwareVendor::Cpu => matches!(
-            engine,
-            LocalEngine::Ollama | LocalEngine::LlamaCpp | LocalEngine::LmStudio
-        ),
+const fn engine_compatible_with_device(engine: LocalEngine, device: &DeviceNodeDto) -> bool {
+    match device.kind {
+        DeviceKind::Local => match device.vendor {
+            HardwareVendor::Apple => matches!(
+                engine,
+                LocalEngine::LlamaCpp
+                    | LocalEngine::Ollama
+                    | LocalEngine::Mlx
+                    | LocalEngine::LmStudio
+            ),
+            HardwareVendor::Nvidia
+            | HardwareVendor::Amd
+            | HardwareVendor::Intel
+            | HardwareVendor::Cpu => matches!(
+                engine,
+                LocalEngine::LlamaCpp | LocalEngine::Ollama | LocalEngine::LmStudio
+            ),
+        },
+        DeviceKind::Ssh => match device.vendor {
+            HardwareVendor::Nvidia => matches!(
+                engine,
+                LocalEngine::Sglang
+                    | LocalEngine::Vllm
+                    | LocalEngine::Ollama
+                    | LocalEngine::LlamaCpp
+            ),
+            HardwareVendor::Apple => matches!(
+                engine,
+                LocalEngine::Mlx | LocalEngine::Ollama | LocalEngine::LlamaCpp
+            ),
+            HardwareVendor::Amd | HardwareVendor::Intel | HardwareVendor::Cpu => {
+                matches!(engine, LocalEngine::Ollama | LocalEngine::LlamaCpp)
+            }
+        },
     }
 }
 
-const fn engine_priority_rank(engine: LocalEngine) -> u8 {
-    match engine {
-        LocalEngine::Ollama => 0,
-        LocalEngine::Mlx => 1,
-        LocalEngine::LlamaCpp => 2,
-        LocalEngine::Vllm => 3,
-        LocalEngine::Sglang => 4,
-        LocalEngine::LmStudio => 5,
+const fn engine_priority_rank(engine: LocalEngine, kind: DeviceKind) -> u8 {
+    match kind {
+        DeviceKind::Local => match engine {
+            LocalEngine::LlamaCpp => 0,
+            LocalEngine::Ollama => 1,
+            LocalEngine::Mlx => 2,
+            LocalEngine::LmStudio => 3,
+            LocalEngine::Vllm => 4,
+            LocalEngine::Sglang => 5,
+        },
+        DeviceKind::Ssh => match engine {
+            LocalEngine::Sglang => 0,
+            LocalEngine::Vllm => 1,
+            LocalEngine::Ollama => 2,
+            LocalEngine::LlamaCpp => 3,
+            LocalEngine::Mlx => 4,
+            LocalEngine::LmStudio => 5,
+        },
     }
 }
 
@@ -436,7 +462,7 @@ pub fn discover_models_for_device(
             .filter(|r| {
                 r.status == CatalogStatus::Active
                     && r.model_id == model.model_id
-                    && engine_compatible_with_device(r.engine, device.vendor)
+                    && engine_compatible_with_device(r.engine, device)
             })
             .collect();
         if recipes.is_empty() {
@@ -521,7 +547,10 @@ pub fn discover_models_for_device(
                 .sort_rank()
                 .cmp(&b.fit_status.sort_rank())
                 .then_with(|| b.engine_installed.cmp(&a.engine_installed))
-                .then_with(|| engine_priority_rank(a.engine).cmp(&engine_priority_rank(b.engine)))
+                .then_with(|| {
+                    engine_priority_rank(a.engine, device.kind)
+                        .cmp(&engine_priority_rank(b.engine, device.kind))
+                })
                 .then_with(|| {
                     b.est_decode_tok_s
                         .partial_cmp(&a.est_decode_tok_s)
@@ -532,7 +561,11 @@ pub fn discover_models_for_device(
         let sku_rec = sku_rec_map.get(model.model_id.as_str()).copied();
         if let Some(rec) = sku_rec {
             if let Some(idx) = options.iter().position(|o| {
-                o.recipe_id == rec.recommended_recipe_id && o.fit_status != FitStatus::NoFit
+                o.recipe_id == rec.recommended_recipe_id
+                    && o.fit_status != FitStatus::NoFit
+                    && (device.kind == DeviceKind::Ssh
+                        || o.engine == LocalEngine::LlamaCpp
+                        || o.engine_installed)
             }) {
                 let chosen = options.remove(idx);
                 options.insert(0, chosen);

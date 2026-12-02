@@ -37,6 +37,10 @@ pub struct PersistedServiceRecord {
     pub remote_port: Option<u16>,
     #[serde(default)]
     pub gpu_indices: Vec<u32>,
+    #[serde(default)]
+    pub local_model_path: Option<String>,
+    #[serde(default)]
+    pub pid: Option<u32>,
 }
 
 pub(crate) fn atomic_write_json<T: Serialize + ?Sized>(
@@ -350,12 +354,14 @@ pub async fn discover_services(
         llamacpp_models,
         mlx_vllm_models,
         sglang_models,
+        docker_mr_models,
     ) = tokio::join!(
         probe_ollama(&client, ollama_url),
         probe_openai_compat(&client, "http://127.0.0.1:1234"),
         probe_openai_compat(&client, "http://127.0.0.1:8080"),
         probe_openai_compat(&client, "http://127.0.0.1:8000"),
         probe_openai_compat(&client, "http://127.0.0.1:30000"),
+        probe_openai_compat(&client, "http://127.0.0.1:12434/engines"),
     );
 
     let mut services: Vec<LocalServiceDto> = Vec::new();
@@ -423,6 +429,11 @@ pub async fn discover_services(
         ),
         (LocalEngine::Mlx, "http://127.0.0.1:8000", mlx_vllm_models),
         (LocalEngine::Sglang, "http://127.0.0.1:30000", sglang_models),
+        (
+            LocalEngine::LlamaCpp,
+            "http://127.0.0.1:12434/engines",
+            docker_mr_models,
+        ),
     ];
 
     for (default_engine, url, entries_opt) in openai_endpoints {

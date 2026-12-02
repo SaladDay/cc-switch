@@ -21,8 +21,11 @@ use super::domain::{
     estimate_vram, select_free_gpus, ContextTokens, EngineRuntimeClass, GpuSlot, KvDtype,
     ServedName, SourceId, GIB_BYTES, MIN_CODING_CONTEXT_TOKENS,
 };
-use super::engine_installer::ensure_local_engine_ready;
-use super::hardware::{load_nodes_state, probe_local_device, probe_ssh_device};
+use super::engine_installer::{ensure_local_engine_ready, managed_llama_server_path};
+use super::gguf_downloader::download_gguf_recipe;
+use super::hardware::{
+    load_nodes_state, probe_local_device, probe_ssh_device, resolve_binary_path,
+};
 use super::provider_upsert::{apply_bindings_for_service, ensure_local_proxy_takeover};
 use super::ssh_deploy::{
     container_name_for_source, launch_remote_docker_container, open_ssh_tunnel,
@@ -35,6 +38,7 @@ use super::types::{
     LocalServiceDto, ServiceStatus, UpgradeContextResult,
 };
 use super::CancellationToken;
+use std::path::{Path, PathBuf};
 
 pub const DEPLOY_PROGRESS_EVENT: &str = "local-models://deploy-progress";
 const DEFAULT_OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434";
@@ -588,36 +592,109 @@ impl LocalRuntimeManager {
                     remote_container_name: None,
                     remote_port: None,
                     gpu_indices: Vec::new(),
+                    local_model_path: None,
+                    pid: None,
                 })?;
                 Ok(ollama_url)
             }
-            LocalEngine::Mlx | LocalEngine::LlamaCpp => {
-                ensure_local_engine_ready(ctx.recipe.engine, &ctx.cancel, |pct, msg| {
+            LocalEngine::LlamaCpp => {
+                ensure_local_engine_ready(LocalEngine::LlamaCpp, &ctx.cancel, |pct, msg| {
                     ctx.emit(DeployStage::InstallingEngine, pct, Some(msg));
                 })
                 .await?;
 
-                let port = allocate_loopback_port(if ctx.recipe.engine == LocalEngine::Mlx {
-                    47100
-                } else {
-                    48100
+                let model_path = download_gguf_recipe(
+                    &ctx.model.model_id,
+                    &ctx.recipe.recipe_id,
+                    &ctx.recipe.artifact.repo,
+                    ctx.recipe.artifact.file_pattern.as_deref(),
+                    None,
+                    &ctx.cancel,
+                    |pct, msg| {
+                        ctx.emit(DeployStage::Downloading, pct, Some(msg));
+                    },
+                )
+                .await?;
+
+                let port = allocate_loopback_port(48100)?;
+                let endpoint_url = format!("http://127.0.0.1:{port}");
+                ctx.emit(
+                    DeployStage::Starting,
+                    Some(84.0),
+                    Some("Starting llama-server runtime"),
+                );
+
+                let pid = self
+                    .spawn_managed_llama_server(
+                        &ctx.source_id,
+                        &model_path,
+                        &ctx.served_name,
+                        port,
+                        ctx.target_ctx,
+                        ctx.req.keep_alive,
+                    )
+                    .await?;
+
+                ctx.emit(
+                    DeployStage::Verifying,
+                    Some(92.0),
+                    Some("Waiting for health check"),
+                );
+                if let Err(err) = self
+                    .wait_for_openai_health(&endpoint_url, &mut ctx.cancel_rx, 90)
+                    .await
+                {
+                    let _ = self.stop_service(&ctx.source_id).await;
+                    return Err(err);
+                }
+
+                upsert_persisted_service(PersistedServiceRecord {
+                    source_id: ctx.source_id.clone(),
+                    device_id: ctx.req.device_id.clone(),
+                    display_name: ctx.model.display_name.clone(),
+                    served_name: ctx.served_name.clone(),
+                    model_id: Some(ctx.model.model_id.clone()),
+                    engine: LocalEngine::LlamaCpp,
+                    endpoint_url: endpoint_url.clone(),
+                    effective_context: ctx.target_ctx,
+                    weight_gb: ctx.recipe.artifact.weight_gb,
+                    managed: true,
+                    keep_alive: ctx.req.keep_alive,
+                    recipe_id: Some(ctx.recipe.recipe_id.clone()),
+                    is_remote: false,
+                    ssh_target: None,
+                    remote_container_name: None,
+                    remote_port: None,
+                    gpu_indices: Vec::new(),
+                    local_model_path: Some(model_path.to_string_lossy().to_string()),
+                    pid,
                 })?;
+                Ok(endpoint_url)
+            }
+            LocalEngine::Mlx => {
+                ensure_local_engine_ready(LocalEngine::Mlx, &ctx.cancel, |pct, msg| {
+                    ctx.emit(DeployStage::InstallingEngine, pct, Some(msg));
+                })
+                .await?;
+
+                let port = allocate_loopback_port(47100)?;
                 let endpoint_url = format!("http://127.0.0.1:{port}");
                 ctx.emit(
                     DeployStage::Starting,
                     Some(60.0),
-                    Some(&format!("Starting {} runtime", ctx.recipe.engine.as_str())),
+                    Some("Starting mlx runtime"),
                 );
 
-                self.spawn_managed_runtime(
-                    &ctx.source_id,
-                    ctx.recipe.engine,
-                    &ctx.recipe.artifact.repo,
-                    port,
-                    ctx.target_ctx,
-                    ctx.req.keep_alive,
-                )
-                .await?;
+                let pid = self
+                    .spawn_managed_runtime(
+                        &ctx.source_id,
+                        LocalEngine::Mlx,
+                        &ctx.recipe.artifact.repo,
+                        port,
+                        ctx.target_ctx,
+                        ctx.req.keep_alive,
+                    )
+                    .await?;
 
                 ctx.emit(
                     DeployStage::Verifying,
@@ -638,7 +715,7 @@ impl LocalRuntimeManager {
                     display_name: ctx.model.display_name.clone(),
                     served_name: ctx.served_name.clone(),
                     model_id: Some(ctx.model.model_id.clone()),
-                    engine: ctx.recipe.engine,
+                    engine: LocalEngine::Mlx,
                     endpoint_url: endpoint_url.clone(),
                     effective_context: ctx.target_ctx,
                     weight_gb: ctx.recipe.artifact.weight_gb,
@@ -650,6 +727,8 @@ impl LocalRuntimeManager {
                     remote_container_name: None,
                     remote_port: None,
                     gpu_indices: Vec::new(),
+                    local_model_path: None,
+                    pid,
                 })?;
                 Ok(endpoint_url)
             }
@@ -855,19 +934,196 @@ impl LocalRuntimeManager {
             remote_container_name: Some(container_name),
             remote_port: Some(remote_port),
             gpu_indices: gpu_indices.clone(),
+            local_model_path: None,
+            pid: None,
         })?;
 
         Ok((endpoint_url, ssh_target, gpu_indices))
     }
+}
 
-    async fn kill_child_only(&self, source_id: &str) {
-        let mut guard = self.children.lock().await;
-        if let Some(mut running) = guard.remove(source_id) {
-            let _ = running.child.start_kill();
-            let _ =
-                tokio::time::timeout(Duration::from_secs(3), Box::into_pin(running.child.wait()))
-                    .await;
+async fn terminate_running_child(mut running: RunningChild) {
+    #[cfg(unix)]
+    if let Some(pid) = running.child.id() {
+        if pid > 1 {
+            unsafe {
+                libc::kill(-(pid as i32), libc::SIGTERM);
+            }
+            if tokio::time::timeout(Duration::from_secs(3), Box::into_pin(running.child.wait()))
+                .await
+                .is_ok()
+            {
+                return;
+            }
         }
+    }
+    let _ = running.child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_secs(3), Box::into_pin(running.child.wait())).await;
+}
+
+async fn terminate_detached_pid(pid: u32) {
+    if pid <= 1 {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGTERM);
+        }
+        for _ in 0..20 {
+            let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
+            if !alive {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = tokio::process::Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x08000000);
+        let _ = tokio::time::timeout(Duration::from_secs(5), cmd.status()).await;
+    }
+}
+
+fn spawn_command_for_runtime(
+    mut cmd: tokio::process::Command,
+    keep_alive: bool,
+    label: &str,
+) -> Result<Box<dyn TokioChildWrapper>, AppError> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut wrap = TokioCommandWrap::from(cmd);
+    if !keep_alive {
+        wrap.wrap(KillOnDrop);
+    }
+    #[cfg(unix)]
+    wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+    #[cfg(windows)]
+    {
+        let mut flags = process_wrap::tokio::CreationFlags(Default::default());
+        flags.0 .0 = if keep_alive {
+            0x08000000 | 0x00000200
+        } else {
+            0x08000000
+        };
+        wrap.wrap(flags);
+        if !keep_alive {
+            wrap.wrap(process_wrap::tokio::JobObject);
+        }
+    }
+
+    wrap.spawn()
+        .map_err(|e| AppError::Message(format!("Failed to start {label} runtime: {e}")))
+}
+
+impl LocalRuntimeManager {
+    async fn kill_child_only(&self, source_id: &str) {
+        let removed = self.children.lock().await.remove(source_id);
+        if let Some(running) = removed {
+            terminate_running_child(running).await;
+        }
+    }
+
+    async fn spawn_managed_llama_server(
+        &self,
+        source_id: &str,
+        model_path: &Path,
+        served_name: &str,
+        port: u16,
+        target_ctx: u32,
+        keep_alive: bool,
+    ) -> Result<Option<u32>, AppError> {
+        let exe = managed_llama_server_path()
+            .or_else(|| resolve_binary_path("llama-server").map(PathBuf::from))
+            .ok_or_else(|| {
+                AppError::Message(
+                    "llama-server runtime binary is not available on this device".into(),
+                )
+            })?;
+        let model_dir = model_path.parent().ok_or_else(|| {
+            AppError::InvalidInput(format!(
+                "GGUF model path '{}' has no parent directory",
+                model_path.display()
+            ))
+        })?;
+        let file_name = model_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| {
+                AppError::InvalidInput(format!(
+                    "GGUF model path '{}' has invalid filename",
+                    model_path.display()
+                ))
+            })?;
+
+        let mut cmd = tokio::process::Command::new(&exe);
+        cmd.current_dir(model_dir).args([
+            "-m",
+            file_name,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "-c",
+            &target_ctx.to_string(),
+            "-np",
+            "1",
+            "-ngl",
+            "99",
+            "-fa",
+            "on",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--jinja",
+            "--alias",
+            served_name,
+        ]);
+
+        let mut child = spawn_command_for_runtime(cmd, keep_alive, "llama_cpp")?;
+        let pid = child.id();
+
+        if let Some(stderr) = child.inner_mut().stderr.take() {
+            let sid = source_id.to_string();
+            tokio::spawn(async move {
+                let mut reader = tokio::io::BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    log::debug!("[local_models:{sid}] {line}");
+                }
+            });
+        }
+
+        let previous = {
+            let mut guard = self.children.lock().await;
+            let prev = guard.remove(source_id);
+            guard.insert(
+                source_id.to_string(),
+                RunningChild {
+                    source_id: source_id.to_string(),
+                    keep_alive,
+                    is_remote: false,
+                    ssh_target: None,
+                    remote_container_name: None,
+                    child,
+                },
+            );
+            prev
+        };
+        if let Some(old) = previous {
+            terminate_running_child(old).await;
+        }
+        Ok(pid)
     }
 
     async fn spawn_managed_runtime(
@@ -876,16 +1132,16 @@ impl LocalRuntimeManager {
         engine: LocalEngine,
         repo_or_model: &str,
         port: u16,
-        target_ctx: u32,
+        _target_ctx: u32,
         keep_alive: bool,
-    ) -> Result<(), AppError> {
+    ) -> Result<Option<u32>, AppError> {
         let local_dev = probe_local_device();
         let avail = local_dev
             .engines
             .iter()
             .find(|e| e.engine == engine && e.installed);
 
-        let mut cmd = match engine {
+        let cmd = match engine {
             LocalEngine::Mlx => {
                 let exe = avail
                     .and_then(|e| e.executable_path.as_deref())
@@ -912,27 +1168,6 @@ impl LocalRuntimeManager {
                 ]);
                 c
             }
-            LocalEngine::LlamaCpp => {
-                let exe = avail
-                    .and_then(|e| e.executable_path.as_deref())
-                    .ok_or_else(|| {
-                        AppError::Message("llama-server is not installed on this device".into())
-                    })?;
-                let mut c = tokio::process::Command::new(exe);
-                c.args([
-                    "-hf",
-                    repo_or_model,
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    &port.to_string(),
-                    "-c",
-                    &target_ctx.to_string(),
-                    "--jinja",
-                    "-fa",
-                ]);
-                c
-            }
             other => {
                 return Err(AppError::InvalidInput(format!(
                     "Managed runtime spawn does not support engine '{}'",
@@ -941,24 +1176,8 @@ impl LocalRuntimeManager {
             }
         };
 
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut wrap = TokioCommandWrap::from(cmd);
-        wrap.wrap(KillOnDrop);
-        #[cfg(unix)]
-        wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
-        #[cfg(windows)]
-        {
-            let mut flags = process_wrap::tokio::CreationFlags(Default::default());
-            flags.0 .0 = 0x08000000;
-            wrap.wrap(flags).wrap(process_wrap::tokio::JobObject);
-        }
-
-        let mut child = wrap.spawn().map_err(|e| {
-            AppError::Message(format!("Failed to start {} runtime: {e}", engine.as_str()))
-        })?;
+        let mut child = spawn_command_for_runtime(cmd, keep_alive, engine.as_str())?;
+        let pid = child.id();
 
         if let Some(stderr) = child.inner_mut().stderr.take() {
             let sid = source_id.to_string();
@@ -970,22 +1189,26 @@ impl LocalRuntimeManager {
             });
         }
 
-        let mut guard = self.children.lock().await;
-        if let Some(mut old) = guard.remove(source_id) {
-            let _ = old.child.start_kill();
+        let previous = {
+            let mut guard = self.children.lock().await;
+            let prev = guard.remove(source_id);
+            guard.insert(
+                source_id.to_string(),
+                RunningChild {
+                    source_id: source_id.to_string(),
+                    keep_alive,
+                    is_remote: false,
+                    ssh_target: None,
+                    remote_container_name: None,
+                    child,
+                },
+            );
+            prev
+        };
+        if let Some(old) = previous {
+            terminate_running_child(old).await;
         }
-        guard.insert(
-            source_id.to_string(),
-            RunningChild {
-                source_id: source_id.to_string(),
-                keep_alive,
-                is_remote: false,
-                ssh_target: None,
-                remote_container_name: None,
-                child,
-            },
-        );
-        Ok(())
+        Ok(pid)
     }
 
     async fn wait_for_openai_health(
@@ -1145,16 +1368,50 @@ impl LocalRuntimeManager {
         }
         let port = super::domain::LoopbackUrl::parse(&rec.endpoint_url)
             .map(|u| u.port().get())
-            .unwrap_or_else(|_| allocate_loopback_port(47100).unwrap_or(47100));
-        self.spawn_managed_runtime(
-            &rec.source_id,
-            rec.engine,
-            &rec.served_name,
-            port,
-            rec.effective_context.max(MIN_CODING_CONTEXT_TOKENS),
-            rec.keep_alive,
-        )
-        .await
+            .unwrap_or_else(|_| allocate_loopback_port(48100).unwrap_or(48100));
+        let target_ctx = rec.effective_context.max(MIN_CODING_CONTEXT_TOKENS);
+        if rec.engine == LocalEngine::LlamaCpp {
+            let model_path = rec
+                .local_model_path
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|p| p.is_file())
+                .ok_or_else(|| {
+                    AppError::InvalidInput(format!(
+                        "GGUF model weights for '{}' are missing locally; reinstall the model recipe",
+                        rec.display_name
+                    ))
+                })?;
+            let pid = self
+                .spawn_managed_llama_server(
+                    &rec.source_id,
+                    &model_path,
+                    &rec.served_name,
+                    port,
+                    target_ctx,
+                    rec.keep_alive,
+                )
+                .await?;
+            rec.pid = pid;
+            upsert_persisted_service(rec)?;
+            let (_tx, mut rx) = watch::channel(false);
+            return self
+                .wait_for_openai_health(&format!("http://127.0.0.1:{port}"), &mut rx, 90)
+                .await;
+        }
+        let pid = self
+            .spawn_managed_runtime(
+                &rec.source_id,
+                rec.engine,
+                &rec.served_name,
+                port,
+                target_ctx,
+                rec.keep_alive,
+            )
+            .await?;
+        rec.pid = pid;
+        upsert_persisted_service(rec)?;
+        Ok(())
     }
 
     pub async fn stop_service(&self, source_id: &str) -> Result<(), AppError> {
@@ -1162,32 +1419,41 @@ impl LocalRuntimeManager {
             let mut guard = self.children.lock().await;
             guard.remove(source_id)
         };
-        if let Some(mut running) = removed_child {
-            let _ = running.child.start_kill();
-            let _ =
-                tokio::time::timeout(Duration::from_secs(3), Box::into_pin(running.child.wait()))
-                    .await;
-            if !running.is_remote {
+        if let Some(running) = removed_child {
+            let is_remote = running.is_remote;
+            let ssh_target = running.ssh_target.clone();
+            let remote_container_name = running.remote_container_name.clone();
+            terminate_running_child(running).await;
+            let mut persisted = load_persisted_services();
+            if let Some(rec) = persisted.iter_mut().find(|r| r.source_id == source_id) {
+                if rec.pid.take().is_some() {
+                    let _ = super::discovery::save_persisted_services(&persisted);
+                }
+            }
+            if !is_remote {
                 return Ok(());
             }
-            if let (Some(ssh_target), Some(container_name)) =
-                (&running.ssh_target, &running.remote_container_name)
-            {
-                return stop_remote_managed_container(ssh_target, container_name).await;
+            if let (Some(ssh_target), Some(container_name)) = (ssh_target, remote_container_name) {
+                return stop_remote_managed_container(&ssh_target, &container_name).await;
             }
         }
 
-        let persisted = load_persisted_services();
-        if let Some(rec) = persisted.iter().find(|r| r.source_id == source_id) {
+        let mut persisted = load_persisted_services();
+        if let Some(rec) = persisted.iter_mut().find(|r| r.source_id == source_id) {
             if rec.is_remote {
-                if let Some(ssh_target) = rec.ssh_target.as_deref() {
-                    let container_name = rec
-                        .remote_container_name
-                        .as_deref()
-                        .map(str::to_string)
-                        .unwrap_or_else(|| container_name_for_source(&rec.source_id));
-                    return stop_remote_managed_container(ssh_target, &container_name).await;
+                let ssh_target = rec.ssh_target.clone();
+                let container_name = rec
+                    .remote_container_name
+                    .clone()
+                    .unwrap_or_else(|| container_name_for_source(&rec.source_id));
+                if let Some(target) = ssh_target {
+                    return stop_remote_managed_container(&target, &container_name).await;
                 }
+                return Ok(());
+            }
+            if let Some(pid) = rec.pid.take() {
+                terminate_detached_pid(pid).await;
+                let _ = super::discovery::save_persisted_services(&persisted);
                 return Ok(());
             }
         }
@@ -1250,7 +1516,7 @@ impl LocalRuntimeManager {
         let persisted_rec = load_persisted_services()
             .into_iter()
             .find(|r| r.source_id == source_id);
-        self.kill_child_only(source_id).await;
+        let _ = self.stop_service(source_id).await;
 
         let services = discover_services(&state.db, "local").await?;
         if let Some(svc) = services.iter().find(|s| s.source_id == source_id) {
@@ -1275,6 +1541,22 @@ impl LocalRuntimeManager {
                         .map(str::to_string)
                         .unwrap_or_else(|| container_name_for_source(&rec.source_id));
                     remove_remote_managed_container(ssh_target, &container_name).await?;
+                }
+            } else if delete_weights && rec.engine == LocalEngine::LlamaCpp {
+                if let Some(model_path) = rec.local_model_path.as_deref() {
+                    let models_root = crate::config::get_app_config_dir()
+                        .join("local-models")
+                        .join("models");
+                    if let (Ok(root_canon), Some(parent)) = (
+                        std::fs::canonicalize(&models_root),
+                        Path::new(model_path).parent(),
+                    ) {
+                        if let Ok(parent_canon) = std::fs::canonicalize(parent) {
+                            if parent_canon.starts_with(&root_canon) && parent_canon != root_canon {
+                                let _ = tokio::fs::remove_dir_all(&parent_canon).await;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1311,23 +1593,20 @@ impl LocalRuntimeManager {
             }
         }
 
-        for mut running in stopped {
+        for running in stopped {
             log::info!(
                 "Stopping non-keep-alive local model runtime: {}",
                 running.source_id
             );
-            let _ = running.child.start_kill();
-            let _ =
-                tokio::time::timeout(Duration::from_secs(2), Box::into_pin(running.child.wait()))
-                    .await;
-            if running.is_remote {
-                if let (Some(target), Some(container)) = (
-                    running.ssh_target.as_deref(),
-                    running.remote_container_name.as_deref(),
-                ) {
+            let is_remote = running.is_remote;
+            let ssh_target = running.ssh_target.clone();
+            let remote_container_name = running.remote_container_name.clone();
+            terminate_running_child(running).await;
+            if is_remote {
+                if let (Some(target), Some(container)) = (ssh_target, remote_container_name) {
                     let _ = tokio::time::timeout(
                         Duration::from_secs(5),
-                        stop_remote_managed_container(target, container),
+                        stop_remote_managed_container(&target, &container),
                     )
                     .await;
                 }

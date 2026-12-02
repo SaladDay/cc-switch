@@ -28,8 +28,13 @@ use crate::local_models::domain::{
     LoopbackUrl, M1ObservedContext, ServedName, SourceId, VramBudgetParams, GIB_BYTES,
 };
 use crate::local_models::engine_installer::{
-    ensure_local_engine_ready, install_plan_for, managed_mlx_python_path, managed_venv_dir,
-    parse_macos_scutil_proxy, SystemProxyEnv,
+    ensure_local_engine_ready, managed_llama_cpp_dir, managed_llama_server_path,
+    managed_mlx_python_path, managed_venv_dir, parse_macos_scutil_proxy,
+    parse_windows_proxy_server, select_llama_cpp_asset, truncate_tail_utf8, ArchiveKind,
+    SystemProxyEnv, LLAMA_CPP_RELEASE_TAG,
+};
+use crate::local_models::gguf_downloader::{
+    download_gguf_recipe, glob_match_ci, validate_safe_rel_path,
 };
 use crate::local_models::hardware::{
     parse_nvidia_smi_csv, parse_nvidia_smi_probe, parse_nvidia_smi_probe_excluding_pids,
@@ -648,6 +653,8 @@ async fn loopback_stop_service_unloads_ollama_with_keep_alive_zero() {
         remote_container_name: None,
         remote_port: None,
         gpu_indices: Vec::new(),
+        local_model_path: None,
+        pid: None,
     })
     .expect("persist service");
 
@@ -951,6 +958,8 @@ fn discover_models_respects_nvidia_free_vram_excluding_external_gpus() {
                 total_vram_gb: 24.0,
                 free_vram_gb: 2.0,
                 in_use_by_external: true,
+                gpu_uuid: None,
+                driver_version: None,
             },
             GpuDescriptorDto {
                 index: 1,
@@ -958,6 +967,8 @@ fn discover_models_respects_nvidia_free_vram_excluding_external_gpus() {
                 total_vram_gb: 24.0,
                 free_vram_gb: 2.0,
                 in_use_by_external: true,
+                gpu_uuid: None,
+                driver_version: None,
             },
         ],
         engines: Vec::new(),
@@ -969,7 +980,7 @@ fn discover_models_respects_nvidia_free_vram_excluding_external_gpus() {
 
 #[test]
 #[serial_test::serial]
-fn engine_installer_paths_and_install_plans_match_os_policies() {
+fn engine_installer_paths_assets_proxies_and_utf8_tail_are_safe() {
     let home = TempUserHome::new();
     let venv = managed_venv_dir().expect("venv dir");
     let py = managed_mlx_python_path().expect("mlx py");
@@ -977,53 +988,240 @@ fn engine_installer_paths_and_install_plans_match_os_policies() {
     assert!(venv.ends_with("local-models/venvs/mlx"));
     assert!(py.starts_with(&venv));
 
-    let mac_ollama = install_plan_for(LocalEngine::Ollama, OsFamily::Macos, "aarch64", |bin| {
-        (bin == "brew").then(|| "/opt/homebrew/bin/brew".to_string())
-    })
-    .expect("mac ollama plan");
-    assert_eq!(mac_ollama.steps[0].program, "/opt/homebrew/bin/brew");
-    assert_eq!(mac_ollama.steps[0].args, vec!["install", "ollama"]);
-    assert!(!mac_ollama.steps[0].args.contains(&"--cask".to_string()));
+    let llama_dir = managed_llama_cpp_dir();
+    assert!(llama_dir.starts_with(home.path()));
+    assert!(llama_dir.ends_with(format!(
+        "local-models/runtimes/llama-cpp/{LLAMA_CPP_RELEASE_TAG}"
+    )));
+    assert!(managed_llama_server_path().is_none());
 
-    let linux_ollama = install_plan_for(LocalEngine::Ollama, OsFamily::Linux, "x86_64", |_| None)
-        .expect("linux ollama plan");
-    assert_eq!(linux_ollama.steps[0].program, "sh");
-    assert!(linux_ollama.steps[0].args[1].contains("https://ollama.com/install.sh"));
+    let mac_arm = select_llama_cpp_asset(OsFamily::Macos, "aarch64", true).expect("mac arm asset");
+    assert_eq!(mac_arm.archive_kind, ArchiveKind::TarGz);
+    assert!(mac_arm.asset_name.contains("macos-arm64"));
 
-    let win_ollama = install_plan_for(LocalEngine::Ollama, OsFamily::Windows, "x86_64", |_| None)
-        .expect("windows ollama plan");
-    assert_eq!(win_ollama.steps[0].program, "winget");
-    assert!(win_ollama.steps[0]
-        .args
-        .contains(&"Ollama.Ollama".to_string()));
+    let win_vk = select_llama_cpp_asset(OsFamily::Windows, "x86_64", true).expect("win vulkan");
+    assert_eq!(win_vk.archive_kind, ArchiveKind::Zip);
+    assert!(win_vk.asset_name.contains("win-vulkan-x64"));
 
-    let mlx_uv = install_plan_for(LocalEngine::Mlx, OsFamily::Macos, "aarch64", |bin| {
-        (bin == "uv").then(|| "/opt/homebrew/bin/uv".to_string())
-    })
-    .expect("mlx uv plan");
-    assert_eq!(mlx_uv.steps.len(), 2);
-    assert_eq!(mlx_uv.steps[0].args[0], "venv");
-    assert!(mlx_uv.steps[0].args.contains(&"3.11".to_string()));
-    assert_eq!(mlx_uv.steps[1].args[0], "pip");
-    assert!(mlx_uv.steps[1].args.contains(&"mlx-lm".to_string()));
+    let win_cpu = select_llama_cpp_asset(OsFamily::Windows, "x86_64", false).expect("win cpu");
+    assert!(win_cpu.asset_name.contains("win-cpu-x64"));
 
-    let mlx_venv = install_plan_for(LocalEngine::Mlx, OsFamily::Macos, "aarch64", |bin| {
-        (bin == "python3").then(|| "/usr/bin/python3".to_string())
-    })
-    .expect("mlx python3 venv plan");
-    assert_eq!(mlx_venv.steps.len(), 2);
-    assert_eq!(mlx_venv.steps[0].args[0..2], ["-m", "venv"]);
-    assert!(mlx_venv.steps[1].program.ends_with("bin/pip"));
+    let linux_vk = select_llama_cpp_asset(OsFamily::Linux, "x86_64", true).expect("linux vulkan");
+    assert!(linux_vk.asset_name.contains("ubuntu-vulkan-x64"));
 
-    assert!(install_plan_for(LocalEngine::Mlx, OsFamily::Linux, "x86_64", |_| None).is_err());
-    assert!(install_plan_for(LocalEngine::Vllm, OsFamily::Linux, "x86_64", |_| None).is_err());
-    assert!(install_plan_for(LocalEngine::Sglang, OsFamily::Macos, "aarch64", |_| None).is_err());
+    assert_eq!(
+        parse_windows_proxy_server("127.0.0.1:7890"),
+        SystemProxyEnv {
+            http_proxy: Some("http://127.0.0.1:7890".to_string()),
+            https_proxy: Some("http://127.0.0.1:7890".to_string()),
+            all_proxy: None,
+        }
+    );
+    assert_eq!(
+        parse_windows_proxy_server("http=127.0.0.1:8080;https=127.0.0.1:8443;socks=127.0.0.1:1080"),
+        SystemProxyEnv {
+            http_proxy: Some("http://127.0.0.1:8080".to_string()),
+            https_proxy: Some("http://127.0.0.1:8443".to_string()),
+            all_proxy: None,
+        }
+    );
 
-    let win_llama = install_plan_for(LocalEngine::LlamaCpp, OsFamily::Windows, "x86_64", |_| None)
-        .expect("win llama plan");
-    assert!(win_llama.steps[0]
-        .args
-        .contains(&"ggml.llama.cpp".to_string()));
+    let bar = "tqdm: ███████━━━ done";
+    let tail = truncate_tail_utf8(bar, 10);
+    assert!(tail.ends_with("done"));
+    assert!(bar.ends_with(&tail));
+}
+
+#[test]
+fn desktop_catalog_offers_gguf_for_all_14_models_and_excludes_vllm_on_local() {
+    let win_desktop = DeviceNodeDto {
+        device_id: "local".to_string(),
+        display_name: "NVIDIA RTX 4090 · 24 GB".to_string(),
+        kind: DeviceKind::Local,
+        vendor: HardwareVendor::Nvidia,
+        os_family: OsFamily::Windows,
+        matched_sku_id: None,
+        ssh_target: None,
+        reachable: true,
+        error_message: None,
+        memory_pool_gb: 24.0,
+        total_memory_gb: 24.0,
+        memory_bandwidth_gbps: 1008.0,
+        gpus: vec![GpuDescriptorDto {
+            index: 0,
+            name: "NVIDIA RTX 4090".to_string(),
+            total_vram_gb: 24.0,
+            free_vram_gb: 23.5,
+            in_use_by_external: false,
+            gpu_uuid: None,
+            driver_version: Some("566.36".to_string()),
+        }],
+        engines: Vec::new(),
+    };
+    let models = discover_models_for_device(&win_desktop, &[]);
+    assert_eq!(models.len(), 15);
+    let gguf_models = models
+        .iter()
+        .filter(|m| {
+            m.install_options
+                .iter()
+                .any(|o| o.engine == LocalEngine::LlamaCpp)
+        })
+        .count();
+    assert_eq!(gguf_models, 14);
+    for m in &models {
+        if m.model_id != "deepseek-r1-0528" {
+            assert_ne!(m.recommended_engine, LocalEngine::Vllm);
+            assert_ne!(m.recommended_engine, LocalEngine::Sglang);
+            assert_eq!(m.recommended_engine, LocalEngine::LlamaCpp);
+        }
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn gguf_downloader_resolves_resumes_verifies_sha256_and_falls_back_to_mirror() {
+    use axum::extract::Path as AxumPath;
+    use axum::http::HeaderMap;
+    use sha2::{Digest, Sha256};
+
+    let _home = TempUserHome::new();
+    assert!(glob_match_ci("*Q4_K_M.gguf", "qwen-Test-q4_k_m.gguf"));
+    assert!(validate_safe_rel_path("../secret.gguf").is_err());
+
+    let shard1 = b"SHARD_ONE_GGUF_HEADER_AND_PAYLOAD_BYTES".to_vec();
+    let shard2 = b"SHARD_TWO_GGUF_CONTINUATION_BYTES".to_vec();
+    let hex_of = |data: &[u8]| -> String {
+        Sha256::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let h1 = hex_of(&shard1);
+    let h2 = hex_of(&shard2);
+
+    #[derive(Clone)]
+    struct MirrorState {
+        shard1: Vec<u8>,
+        shard2: Vec<u8>,
+        h1: String,
+        h2: String,
+        range_seen: Arc<Mutex<bool>>,
+    }
+
+    let st = MirrorState {
+        shard1: shard1.clone(),
+        shard2: shard2.clone(),
+        h1: h1.clone(),
+        h2: h2.clone(),
+        range_seen: Arc::new(Mutex::new(false)),
+    };
+
+    let primary_fail_app = Router::new().route(
+        "/api/models/org/repo/tree/main",
+        get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+    );
+    let (bad_base, bad_srv) = spawn_test_server(primary_fail_app).await;
+
+    let mirror_app = Router::new()
+        .route(
+            "/api/models/:org/:repo/tree/main",
+            get(|| async move {
+                Json(json!([
+                    { "type": "directory", "path": "Q4_K_M" }
+                ]))
+            }),
+        )
+        .route(
+            "/api/models/:org/:repo/tree/main/Q4_K_M",
+            get(|AxumState(st): AxumState<MirrorState>| async move {
+                Json(json!([
+                    {
+                        "type": "file",
+                        "path": "Q4_K_M/model-Q4_K_M-00001-of-00002.gguf",
+                        "size": st.shard1.len(),
+                        "lfs": { "oid": st.h1, "size": st.shard1.len() }
+                    },
+                    {
+                        "type": "file",
+                        "path": "Q4_K_M/model-Q4_K_M-00002-of-00002.gguf",
+                        "size": st.shard2.len(),
+                        "lfs": { "oid": st.h2, "size": st.shard2.len() }
+                    }
+                ]))
+            }),
+        )
+        .route(
+            "/:org/:repo/resolve/main/Q4_K_M/:file",
+            get(
+                |AxumState(st): AxumState<MirrorState>,
+                 AxumPath((_org, _repo, file)): AxumPath<(String, String, String)>,
+                 headers: HeaderMap| async move {
+                    let data = if file.contains("00001") {
+                        &st.shard1
+                    } else {
+                        &st.shard2
+                    };
+                    if let Some(range) = headers
+                        .get(axum::http::header::RANGE)
+                        .and_then(|v| v.to_str().ok())
+                    {
+                        if let Some(start_str) = range
+                            .strip_prefix("bytes=")
+                            .and_then(|r| r.strip_suffix('-'))
+                        {
+                            if let Ok(start) = start_str.parse::<usize>() {
+                                if start < data.len() {
+                                    *st.range_seen.lock().await = true;
+                                    return Response::builder()
+                                        .status(StatusCode::PARTIAL_CONTENT)
+                                        .body(Body::from(data[start..].to_vec()))
+                                        .unwrap();
+                                }
+                            }
+                        }
+                    }
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .body(Body::from(data.clone()))
+                        .unwrap()
+                },
+            ),
+        )
+        .with_state(st.clone());
+    let (mirror_base, mirror_srv) = spawn_test_server(mirror_app).await;
+
+    let part_dir = crate::local_models::gguf_downloader::managed_model_dir("test-gguf", "q4");
+    std::fs::create_dir_all(&part_dir).expect("mkdir");
+    std::fs::write(
+        part_dir.join("model-Q4_K_M-00001-of-00002.gguf.part"),
+        &shard1[..8],
+    )
+    .expect("seed partial shard1");
+
+    let bases = vec![bad_base, mirror_base.clone()];
+    let out_path = download_gguf_recipe(
+        "test-gguf",
+        "q4",
+        "org/repo",
+        Some("*Q4_K_M.gguf"),
+        Some(&bases),
+        &CancellationToken::never(),
+        |_, _| {},
+    )
+    .await
+    .expect("gguf download with mirror fallback & 206 resume");
+
+    assert!(*st.range_seen.lock().await);
+    assert!(out_path.ends_with("model-Q4_K_M-00001-of-00002.gguf"));
+    assert_eq!(std::fs::read(&out_path).expect("read shard1"), shard1);
+    assert_eq!(
+        std::fs::read(part_dir.join("model-Q4_K_M-00002-of-00002.gguf")).expect("read shard2"),
+        shard2
+    );
+
+    bad_srv.abort();
+    mirror_srv.abort();
 }
 
 #[tokio::test]

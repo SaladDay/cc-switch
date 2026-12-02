@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type DeviceKind = "local" | "ssh";
-export type HardwareVendor = "apple" | "nvidia" | "cpu";
+export type HardwareVendor = "apple" | "nvidia" | "amd" | "intel" | "cpu";
 export type OsFamily = "macos" | "linux" | "windows";
 export type FitStatus = "fit" | "tight" | "noFit";
 export type LocalEngine =
@@ -30,6 +30,8 @@ export interface GpuDescriptor {
   totalVramGb: number;
   freeVramGb: number;
   inUseByExternal?: boolean;
+  gpuUuid?: string | null;
+  driverVersion?: string | null;
 }
 
 export interface EngineAvailability {

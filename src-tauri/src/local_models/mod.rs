@@ -3,6 +3,7 @@ pub mod catalog;
 pub mod discovery;
 pub mod domain;
 pub mod engine_installer;
+pub mod gguf_downloader;
 pub mod hardware;
 pub mod provider_upsert;
 pub mod runtime;

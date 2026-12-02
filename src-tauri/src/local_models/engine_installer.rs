@@ -1,32 +1,57 @@
 use std::fs::OpenOptions;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use process_wrap::tokio::{KillOnDrop, TokioCommandWrap};
-use tokio::io::AsyncReadExt;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
 
 use crate::config::get_app_config_dir;
 use crate::error::AppError;
 
-use super::discovery::build_no_proxy_client;
-use super::hardware::{detect_local_engine, resolve_binary_path};
+use super::discovery::{atomic_write_json, build_no_proxy_client};
+use super::hardware::{detect_local_engine, local_has_gpu_accel};
 use super::types::{EngineAvailabilityDto, LocalEngine, OsFamily};
 use super::CancellationToken;
 
 const OLLAMA_TAGS_URL: &str = "http://127.0.0.1:11434/api/tags";
+pub const LLAMA_CPP_RELEASE_TAG: &str = "b12919";
+const DEFAULT_LLAMA_CPP_RELEASE_BASE: &str =
+    "https://github.com/ggml-org/llama.cpp/releases/download/b12919";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstallCommandSpec {
-    pub program: String,
-    pub args: Vec<String>,
-    pub description: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveKind {
+    TarGz,
+    Zip,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstallPlan {
-    pub engine: LocalEngine,
-    pub steps: Vec<InstallCommandSpec>,
+pub struct PortableBinaryAsset {
+    pub tag: &'static str,
+    pub asset_name: &'static str,
+    pub sha256: &'static str,
+    pub archive_kind: ArchiveKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VerifiedRuntimeManifest {
+    tag: String,
+    asset: String,
+    sha256: String,
+    exe_rel_path: String,
+}
+
+pub fn truncate_tail_utf8(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut start = text.len() - max_bytes;
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text[start..].to_string()
 }
 
 pub fn managed_venv_dir() -> Result<PathBuf, AppError> {
@@ -48,6 +73,37 @@ pub fn managed_mlx_python_path() -> Result<PathBuf, AppError> {
     }
 }
 
+pub fn managed_llama_cpp_dir() -> PathBuf {
+    get_app_config_dir()
+        .join("local-models")
+        .join("runtimes")
+        .join("llama-cpp")
+        .join(LLAMA_CPP_RELEASE_TAG)
+}
+
+pub fn managed_llama_server_path() -> Option<PathBuf> {
+    let base_dir = managed_llama_cpp_dir();
+    let manifest_path = base_dir.join(".verified.json");
+    let raw = std::fs::read_to_string(manifest_path).ok()?;
+    let manifest: VerifiedRuntimeManifest = serde_json::from_str(&raw).ok()?;
+    if manifest.tag != LLAMA_CPP_RELEASE_TAG || manifest.exe_rel_path.trim().is_empty() {
+        return None;
+    }
+    let rel = Path::new(&manifest.exe_rel_path);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return None;
+    }
+    let candidate = base_dir.join(rel);
+    candidate.is_file().then_some(candidate)
+}
+
 pub fn current_os_family() -> OsFamily {
     if cfg!(target_os = "macos") {
         OsFamily::Macos
@@ -58,193 +114,84 @@ pub fn current_os_family() -> OsFamily {
     }
 }
 
-pub fn install_plan_for<F>(
-    engine: LocalEngine,
+pub fn select_llama_cpp_asset(
     os: OsFamily,
     arch: &str,
-    tool_resolver: F,
-) -> Result<InstallPlan, AppError>
-where
-    F: Fn(&str) -> Option<String>,
-{
-    match engine {
-        LocalEngine::Ollama => match os {
-            OsFamily::Macos => {
-                let brew = tool_resolver("brew").ok_or_else(|| {
-                    AppError::Message(
-                        "Homebrew was not found; install Homebrew or Ollama manually from https://ollama.com/download".to_string(),
-                    )
-                })?;
-                Ok(InstallPlan {
-                    engine,
-                    steps: vec![InstallCommandSpec {
-                        program: brew,
-                        args: vec!["install".to_string(), "ollama".to_string()],
-                        description: "Installing Ollama via Homebrew".to_string(),
-                    }],
-                })
-            }
-            OsFamily::Linux => {
-                let sh = tool_resolver("sh").unwrap_or_else(|| "sh".to_string());
-                Ok(InstallPlan {
-                    engine,
-                    steps: vec![InstallCommandSpec {
-                        program: sh,
-                        args: vec![
-                            "-c".to_string(),
-                            "curl -fsSL https://ollama.com/install.sh | sh".to_string(),
-                        ],
-                        description: "Installing Ollama via official install script".to_string(),
-                    }],
-                })
-            }
-            OsFamily::Windows => {
-                let winget = tool_resolver("winget").unwrap_or_else(|| "winget".to_string());
-                Ok(InstallPlan {
-                    engine,
-                    steps: vec![InstallCommandSpec {
-                        program: winget,
-                        args: vec![
-                            "install".to_string(),
-                            "-e".to_string(),
-                            "--id".to_string(),
-                            "Ollama.Ollama".to_string(),
-                            "--accept-package-agreements".to_string(),
-                            "--accept-source-agreements".to_string(),
-                        ],
-                        description: "Installing Ollama via winget".to_string(),
-                    }],
-                })
-            }
-        },
-        LocalEngine::Mlx => {
-            if os != OsFamily::Macos || arch != "aarch64" {
-                return Err(AppError::InvalidInput(
-                    "MLX auto-install requires macOS on Apple Silicon (arm64)".to_string(),
-                ));
-            }
-            let venv_dir = managed_venv_dir()?;
-            let venv_dir_str = venv_dir.to_string_lossy().to_string();
-            let venv_py_str = managed_mlx_python_path()?.to_string_lossy().to_string();
-
-            if let Some(uv) = tool_resolver("uv") {
-                return Ok(InstallPlan {
-                    engine,
-                    steps: vec![
-                        InstallCommandSpec {
-                            program: uv.clone(),
-                            args: vec![
-                                "venv".to_string(),
-                                venv_dir_str,
-                                "--python".to_string(),
-                                "3.11".to_string(),
-                            ],
-                            description: "Creating isolated MLX Python environment".to_string(),
-                        },
-                        InstallCommandSpec {
-                            program: uv,
-                            args: vec![
-                                "pip".to_string(),
-                                "install".to_string(),
-                                "--python".to_string(),
-                                venv_py_str,
-                                "mlx-lm".to_string(),
-                            ],
-                            description: "Installing mlx-lm into isolated environment".to_string(),
-                        },
-                    ],
-                });
-            }
-
-            let python3 = tool_resolver("python3").ok_or_else(|| {
-                AppError::Message(
-                    "Neither uv nor python3 was found to create the isolated MLX environment"
-                        .to_string(),
-                )
-            })?;
-            let pip_path = venv_dir
-                .join("bin")
-                .join("pip")
-                .to_string_lossy()
-                .to_string();
-            Ok(InstallPlan {
-                engine,
-                steps: vec![
-                    InstallCommandSpec {
-                        program: python3,
-                        args: vec!["-m".to_string(), "venv".to_string(), venv_dir_str],
-                        description: "Creating isolated MLX Python environment".to_string(),
-                    },
-                    InstallCommandSpec {
-                        program: pip_path,
-                        args: vec!["install".to_string(), "mlx-lm".to_string()],
-                        description: "Installing mlx-lm into isolated environment".to_string(),
-                    },
-                ],
-            })
+    has_gpu: bool,
+) -> Result<PortableBinaryAsset, AppError> {
+    let norm_arch = match arch {
+        "x86_64" | "amd64" | "x64" => "x86_64",
+        "aarch64" | "arm64" => "aarch64",
+        other => {
+            return Err(AppError::InvalidInput(format!(
+                "Unsupported CPU architecture for portable llama-server: {other}"
+            )));
         }
-        LocalEngine::LlamaCpp => match os {
-            OsFamily::Macos | OsFamily::Linux => {
-                let brew = tool_resolver("brew").ok_or_else(|| {
-                    AppError::Message(
-                        "Homebrew was not found; install Homebrew or llama.cpp manually".to_string(),
-                    )
-                })?;
-                Ok(InstallPlan {
-                    engine,
-                    steps: vec![InstallCommandSpec {
-                        program: brew,
-                        args: vec!["install".to_string(), "llama.cpp".to_string()],
-                        description: "Installing llama.cpp via Homebrew".to_string(),
-                    }],
-                })
-            }
-            OsFamily::Windows => {
-                if let Some(brew) = tool_resolver("brew") {
-                    return Ok(InstallPlan {
-                        engine,
-                        steps: vec![InstallCommandSpec {
-                            program: brew,
-                            args: vec!["install".to_string(), "llama.cpp".to_string()],
-                            description: "Installing llama.cpp via Homebrew".to_string(),
-                        }],
-                    });
-                }
-                let winget = tool_resolver("winget").unwrap_or_else(|| "winget".to_string());
-                Ok(InstallPlan {
-                    engine,
-                    steps: vec![InstallCommandSpec {
-                        program: winget,
-                        args: vec![
-                            "install".to_string(),
-                            "-e".to_string(),
-                            "--id".to_string(),
-                            "ggml.llama.cpp".to_string(),
-                            "--accept-package-agreements".to_string(),
-                            "--accept-source-agreements".to_string(),
-                        ],
-                        description: "Installing llama.cpp via winget".to_string(),
-                    }],
-                })
-            }
-        },
-        LocalEngine::Vllm | LocalEngine::Sglang => Err(AppError::InvalidInput(format!(
-            "{} deploys over SSH to remote Linux NVIDIA GPU hosts rather than local desktop auto-install",
-            engine.as_str()
-        ))),
-        LocalEngine::LmStudio => Err(AppError::InvalidInput(
-            "LM Studio must be installed manually from lmstudio.ai".to_string(),
-        )),
-    }
-}
+    };
 
-pub fn install_plan_for_host(engine: LocalEngine) -> Result<InstallPlan, AppError> {
-    install_plan_for(
-        engine,
-        current_os_family(),
-        std::env::consts::ARCH,
-        resolve_binary_path,
-    )
+    match (os, norm_arch, has_gpu) {
+        (OsFamily::Macos, "aarch64", _) => Ok(PortableBinaryAsset {
+            tag: LLAMA_CPP_RELEASE_TAG,
+            asset_name: "llama-b12919-bin-macos-arm64.tar.gz",
+            sha256: "73687ab3e5030cde08ce557d118018913841cedefff9f077cc953372545e4d2c",
+            archive_kind: ArchiveKind::TarGz,
+        }),
+        (OsFamily::Macos, "x86_64", _) => Ok(PortableBinaryAsset {
+            tag: LLAMA_CPP_RELEASE_TAG,
+            asset_name: "llama-b12919-bin-macos-x64.tar.gz",
+            sha256: "83d31fe2446f88f67f882b77291be9d23f8650a33473f02471d1d407e7e27b59",
+            archive_kind: ArchiveKind::TarGz,
+        }),
+        (OsFamily::Windows, "x86_64", true) => Ok(PortableBinaryAsset {
+            tag: LLAMA_CPP_RELEASE_TAG,
+            asset_name: "llama-b12919-bin-win-vulkan-x64.zip",
+            sha256: "1089e2e53fdfd988fc3c1705d40980aab0b86b936a646506efab13463dee887c",
+            archive_kind: ArchiveKind::Zip,
+        }),
+        (OsFamily::Windows, "x86_64", false) => Ok(PortableBinaryAsset {
+            tag: LLAMA_CPP_RELEASE_TAG,
+            asset_name: "llama-b12919-bin-win-cpu-x64.zip",
+            sha256: "c096f968acf46d457e881bef2854d6b694e8c44eb006faabbfd03d47964464e5",
+            archive_kind: ArchiveKind::Zip,
+        }),
+        (OsFamily::Windows, "aarch64", true) => Ok(PortableBinaryAsset {
+            tag: LLAMA_CPP_RELEASE_TAG,
+            asset_name: "llama-b12919-bin-win-vulkan-arm64.zip",
+            sha256: "339a004e55fe0a56f27ecc8cdec049da61b26db40c6a7f891126ffb166ffd6d3",
+            archive_kind: ArchiveKind::Zip,
+        }),
+        (OsFamily::Windows, "aarch64", false) => Ok(PortableBinaryAsset {
+            tag: LLAMA_CPP_RELEASE_TAG,
+            asset_name: "llama-b12919-bin-win-cpu-arm64.zip",
+            sha256: "8b0fbebdf52eeec42ba5452b99a3977ce7771056f723b0e32093ca27d2492df7",
+            archive_kind: ArchiveKind::Zip,
+        }),
+        (OsFamily::Linux, "x86_64", true) => Ok(PortableBinaryAsset {
+            tag: LLAMA_CPP_RELEASE_TAG,
+            asset_name: "llama-b12919-bin-ubuntu-vulkan-x64.tar.gz",
+            sha256: "93cc24f1b2f3824bf829071eb673e36af6e4fdd5e3c27026a7250ba2da27aff5",
+            archive_kind: ArchiveKind::TarGz,
+        }),
+        (OsFamily::Linux, "x86_64", false) => Ok(PortableBinaryAsset {
+            tag: LLAMA_CPP_RELEASE_TAG,
+            asset_name: "llama-b12919-bin-ubuntu-x64.tar.gz",
+            sha256: "960e7e8d38f19e193ea9c6464cb3ed0145371c8f31e3d0a9ec9c0092a5d2c152",
+            archive_kind: ArchiveKind::TarGz,
+        }),
+        (OsFamily::Linux, "aarch64", true) => Ok(PortableBinaryAsset {
+            tag: LLAMA_CPP_RELEASE_TAG,
+            asset_name: "llama-b12919-bin-ubuntu-vulkan-arm64.tar.gz",
+            sha256: "ec2359aab759f7ecb1814df7671c5780810be67d9933084a379725eb936d51da",
+            archive_kind: ArchiveKind::TarGz,
+        }),
+        (OsFamily::Linux, "aarch64", false) => Ok(PortableBinaryAsset {
+            tag: LLAMA_CPP_RELEASE_TAG,
+            asset_name: "llama-b12919-bin-ubuntu-arm64.tar.gz",
+            sha256: "0df13eb94bec2453192c746bbf76905c5afb32250e51a51afaf6b53472cfa5da",
+            archive_kind: ArchiveKind::TarGz,
+        }),
+        _ => unreachable!(),
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -303,7 +250,57 @@ pub fn parse_macos_scutil_proxy(raw: &str) -> SystemProxyEnv {
     }
 }
 
-fn detect_system_proxy_env() -> SystemProxyEnv {
+#[cfg(any(target_os = "windows", test))]
+fn normalize_proxy_url(raw: &str, default_scheme: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("://") {
+        Some(trimmed.to_string())
+    } else {
+        Some(format!("{default_scheme}://{trimmed}"))
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub fn parse_windows_proxy_server(raw: &str) -> SystemProxyEnv {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return SystemProxyEnv::default();
+    }
+    if !trimmed.contains('=') {
+        let url = normalize_proxy_url(trimmed, "http");
+        return SystemProxyEnv {
+            http_proxy: url.clone(),
+            https_proxy: url,
+            all_proxy: None,
+        };
+    }
+
+    let mut env = SystemProxyEnv::default();
+    for entry in trimmed.split(';') {
+        let Some((scheme, target)) = entry.split_once('=') else {
+            continue;
+        };
+        let key = scheme.trim().to_ascii_lowercase();
+        match key.as_str() {
+            "http" => env.http_proxy = normalize_proxy_url(target, "http"),
+            "https" => env.https_proxy = normalize_proxy_url(target, "http"),
+            "socks" | "socks5" => env.all_proxy = normalize_proxy_url(target, "socks5"),
+            _ => {}
+        }
+    }
+    if env.https_proxy.is_none() {
+        env.https_proxy = env.http_proxy.clone();
+    }
+    if env.http_proxy.is_some() || env.https_proxy.is_some() {
+        env.all_proxy = None;
+    }
+    env
+}
+
+pub fn detect_system_proxy_env() -> SystemProxyEnv {
     #[cfg(target_os = "macos")]
     {
         let Ok(output) = std::process::Command::new("scutil").arg("--proxy").output() else {
@@ -314,13 +311,28 @@ fn detect_system_proxy_env() -> SystemProxyEnv {
         }
         parse_macos_scutil_proxy(&String::from_utf8_lossy(&output.stdout))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+        let Ok(key) =
+            hkcu.open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
+        else {
+            return SystemProxyEnv::default();
+        };
+        let enabled: u32 = key.get_value("ProxyEnable").unwrap_or(0);
+        if enabled != 1 {
+            return SystemProxyEnv::default();
+        }
+        let server: String = key.get_value("ProxyServer").unwrap_or_default();
+        parse_windows_proxy_server(&server)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         SystemProxyEnv::default()
     }
 }
 
-fn proxy_env_overrides() -> Vec<(&'static str, String)> {
+pub fn proxy_env_overrides() -> Vec<(&'static str, String)> {
     let sys = detect_system_proxy_env();
     let has_env = |upper: &str, lower: &str| {
         std::env::var_os(upper).is_some() || std::env::var_os(lower).is_some()
@@ -352,80 +364,372 @@ fn proxy_env_overrides() -> Vec<(&'static str, String)> {
     vars
 }
 
-async fn run_cancellable_step(
-    step: &InstallCommandSpec,
-    cancel: &CancellationToken,
-) -> Result<(), AppError> {
-    if cancel.is_cancelled() {
-        return Err(AppError::Message("Deploy cancelled by user".to_string()));
+pub fn build_external_http_client(timeout: Duration) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder().timeout(timeout);
+    let env_has_proxy = [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ]
+    .iter()
+    .any(|k| std::env::var_os(k).is_some());
+
+    if !env_has_proxy {
+        let sys = detect_system_proxy_env();
+        let no_proxy = reqwest::NoProxy::from_string("127.0.0.1,localhost,::1");
+        if let Some(url) = sys.https_proxy {
+            if let Ok(p) = reqwest::Proxy::https(&url) {
+                builder = builder.proxy(p.no_proxy(no_proxy.clone()));
+            }
+        }
+        if let Some(url) = sys.http_proxy {
+            if let Ok(p) = reqwest::Proxy::http(&url) {
+                builder = builder.proxy(p.no_proxy(no_proxy.clone()));
+            }
+        }
+        if let Some(url) = sys.all_proxy {
+            if let Ok(p) = reqwest::Proxy::all(&url) {
+                builder = builder.proxy(p.no_proxy(no_proxy));
+            }
+        }
     }
 
-    let mut cmd = tokio::process::Command::new(&step.program);
-    for (k, v) in proxy_env_overrides() {
-        cmd.env(k, v);
-    }
-    cmd.args(&step.args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
 
-    let mut wrap = TokioCommandWrap::from(cmd);
-    wrap.wrap(KillOnDrop);
-    #[cfg(unix)]
-    wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
-    #[cfg(windows)]
-    {
-        let mut flags = process_wrap::tokio::CreationFlags(Default::default());
-        flags.0 .0 = 0x08000000;
-        wrap.wrap(flags).wrap(process_wrap::tokio::JobObject);
+fn candidate_llama_cpp_bases(bases_override: Option<&[String]>) -> Vec<String> {
+    if let Some(custom) = bases_override {
+        let list: Vec<String> = custom
+            .iter()
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !list.is_empty() {
+            return list;
+        }
     }
+    let mut bases = Vec::new();
+    if let Ok(mirror) = std::env::var("CC_SWITCH_LLAMA_CPP_MIRROR_BASE") {
+        let trimmed = mirror.trim().trim_end_matches('/').to_string();
+        if !trimmed.is_empty() {
+            bases.push(trimmed);
+        }
+    }
+    bases.push(DEFAULT_LLAMA_CPP_RELEASE_BASE.to_string());
+    bases
+}
 
-    let mut child = wrap.spawn().map_err(|e| {
-        AppError::Message(format!("Failed to run installer '{}': {e}", step.program))
+fn find_llama_server_recursive(dir: &Path) -> Option<PathBuf> {
+    let expected = if cfg!(target_os = "windows") {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    };
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == expected || n == "llama-server" || n == "llama-server.exe")
+        {
+            return Some(path);
+        }
+        if path.is_dir() {
+            subdirs.push(path);
+        }
+    }
+    for sub in subdirs {
+        if let Some(found) = find_llama_server_recursive(&sub) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn extract_zip_archive(archive_path: &Path, dest_dir: &Path) -> Result<(), AppError> {
+    let file = std::fs::File::open(archive_path).map_err(|e| AppError::io(archive_path, e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| {
+        AppError::Message(format!(
+            "Invalid zip archive {}: {e}",
+            archive_path.display()
+        ))
     })?;
 
-    let stderr_handle = child.inner_mut().stderr.take().map(|mut stderr| {
-        tokio::spawn(async move {
-            let mut buf = Vec::new();
-            let _ = stderr.read_to_end(&mut buf).await;
-            let text = String::from_utf8_lossy(&buf).trim().to_string();
-            if text.len() > 800 {
-                text[text.len() - 800..].to_string()
-            } else {
-                text
-            }
-        })
-    });
+    for idx in 0..archive.len() {
+        let mut entry = archive
+            .by_index(idx)
+            .map_err(|e| AppError::Message(format!("Failed reading zip entry {idx}: {e}")))?;
+        let Some(rel_path) = entry.enclosed_name() else {
+            return Err(AppError::InvalidInput(format!(
+                "Refusing unsafe path inside archive '{}'",
+                entry.name()
+            )));
+        };
+        let out_path = dest_dir.join(rel_path);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out_path).map_err(|e| AppError::io(&out_path, e))?;
+            continue;
+        }
+        if let Some(parent) = out_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        }
+        let mut outfile =
+            std::fs::File::create(&out_path).map_err(|e| AppError::io(&out_path, e))?;
+        std::io::copy(&mut entry, &mut outfile).map_err(|e| AppError::io(&out_path, e))?;
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(mode));
+        }
+    }
+    Ok(())
+}
 
-    let status = tokio::select! {
+async fn extract_tar_gz_archive(archive_path: &Path, dest_dir: &Path) -> Result<(), AppError> {
+    let list_out = tokio::process::Command::new("tar")
+        .args(["-tzf"])
+        .arg(archive_path)
+        .output()
+        .await
+        .map_err(|e| AppError::Message(format!("Failed inspecting tar archive: {e}")))?;
+    if !list_out.status.success() {
+        let err = String::from_utf8_lossy(&list_out.stderr);
+        return Err(AppError::Message(format!(
+            "Failed listing tar.gz archive '{}': {}",
+            archive_path.display(),
+            truncate_tail_utf8(err.trim(), 400)
+        )));
+    }
+    for line in String::from_utf8_lossy(&list_out.stdout).lines() {
+        let clean = line.trim();
+        if clean.is_empty() {
+            continue;
+        }
+        let p = Path::new(clean);
+        if p.is_absolute()
+            || p.components().any(|c| {
+                matches!(
+                    c,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            })
+        {
+            return Err(AppError::InvalidInput(format!(
+                "Refusing unsafe tar archive entry '{clean}'"
+            )));
+        }
+    }
+
+    let extract_out = tokio::process::Command::new("tar")
+        .args(["-xzf"])
+        .arg(archive_path)
+        .arg("-C")
+        .arg(dest_dir)
+        .output()
+        .await
+        .map_err(|e| AppError::Message(format!("Failed extracting tar archive: {e}")))?;
+    if !extract_out.status.success() {
+        let err = String::from_utf8_lossy(&extract_out.stderr);
+        return Err(AppError::Message(format!(
+            "Failed extracting tar.gz archive '{}': {}",
+            archive_path.display(),
+            truncate_tail_utf8(err.trim(), 400)
+        )));
+    }
+    Ok(())
+}
+
+async fn download_and_verify_asset<F>(
+    client: &reqwest::Client,
+    url: &str,
+    archive_path: &Path,
+    expected_sha256: &str,
+    cancel: &CancellationToken,
+    on_progress: &mut F,
+) -> Result<(), AppError>
+where
+    F: FnMut(Option<f64>, &str),
+{
+    let mut resp = tokio::select! {
         _ = cancel.cancelled() => {
-            let _ = child.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(2), Box::into_pin(child.wait())).await;
             return Err(AppError::Message("Deploy cancelled by user".to_string()));
         }
-        res = Box::into_pin(child.wait()) => {
-            res.map_err(|e| AppError::Message(format!("Failed waiting for '{}': {e}", step.program)))?
+        res = client.get(url).send() => {
+            res.map_err(|e| AppError::Message(format!("Failed downloading '{url}': {e}")))?
         }
     };
-
-    let stderr_tail = match stderr_handle {
-        Some(h) => h.await.unwrap_or_default(),
-        None => String::new(),
-    };
-
-    if !status.success() {
-        let detail = if stderr_tail.is_empty() {
-            format!("exit code {:?}", status.code())
-        } else {
-            stderr_tail
-        };
+    if !resp.status().is_success() {
         return Err(AppError::Message(format!(
-            "{} failed: {detail}",
-            step.description
+            "Download returned HTTP {} for '{url}'",
+            resp.status()
         )));
     }
 
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = tokio::fs::File::create(archive_path)
+        .await
+        .map_err(|e| AppError::io(archive_path, e))?;
+    let mut hasher = Sha256::new();
+    let mut downloaded = 0_u64;
+
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                let _ = tokio::fs::remove_file(archive_path).await;
+                return Err(AppError::Message("Deploy cancelled by user".to_string()));
+            }
+            chunk = resp.chunk() => {
+                match chunk {
+                    Ok(Some(bytes)) => {
+                        hasher.update(&bytes);
+                        file.write_all(&bytes).await.map_err(|e| AppError::io(archive_path, e))?;
+                        downloaded = downloaded.saturating_add(bytes.len() as u64);
+                        if total > 0 {
+                            let pct = (3.0 + ((downloaded as f64) / (total as f64)) * 12.0).min(15.0);
+                            on_progress(Some(pct), "Downloading portable llama-server runtime");
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        let _ = tokio::fs::remove_file(archive_path).await;
+                        return Err(AppError::Message(format!("Runtime download stream failed: {e}")));
+                    }
+                }
+            }
+        }
+    }
+    file.flush()
+        .await
+        .map_err(|e| AppError::io(archive_path, e))?;
+
+    let actual_hex: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if !actual_hex.eq_ignore_ascii_case(expected_sha256) {
+        let _ = tokio::fs::remove_file(archive_path).await;
+        return Err(AppError::Message(format!(
+            "Checksum mismatch for portable runtime '{url}': expected {expected_sha256}, got {actual_hex}"
+        )));
+    }
     Ok(())
+}
+
+pub async fn ensure_portable_llama_server<F>(
+    os: OsFamily,
+    arch: &str,
+    has_gpu: bool,
+    bases_override: Option<&[String]>,
+    cancel: &CancellationToken,
+    mut on_progress: F,
+) -> Result<PathBuf, AppError>
+where
+    F: FnMut(Option<f64>, &str),
+{
+    if cancel.is_cancelled() {
+        return Err(AppError::Message("Deploy cancelled by user".to_string()));
+    }
+    if bases_override.is_none() {
+        if let Some(existing) = managed_llama_server_path() {
+            return Ok(existing);
+        }
+    }
+
+    let asset = select_llama_cpp_asset(os, arch, has_gpu)?;
+    let install_dir = managed_llama_cpp_dir();
+    if install_dir.exists() {
+        let _ = tokio::fs::remove_dir_all(&install_dir).await;
+    }
+    tokio::fs::create_dir_all(&install_dir)
+        .await
+        .map_err(|e| AppError::io(&install_dir, e))?;
+
+    let archive_path = install_dir.join(format!("{}.part", asset.asset_name));
+    let client = build_external_http_client(Duration::from_secs(600));
+    on_progress(Some(3.0), "Downloading portable llama-server runtime");
+
+    let mut last_err = None;
+    let mut downloaded_ok = false;
+    for base in candidate_llama_cpp_bases(bases_override) {
+        let url = format!("{base}/{}", asset.asset_name);
+        match download_and_verify_asset(
+            &client,
+            &url,
+            &archive_path,
+            asset.sha256,
+            cancel,
+            &mut on_progress,
+        )
+        .await
+        {
+            Ok(()) => {
+                downloaded_ok = true;
+                break;
+            }
+            Err(err) => {
+                if cancel.is_cancelled() {
+                    return Err(err);
+                }
+                last_err = Some(err);
+            }
+        }
+    }
+    if !downloaded_ok {
+        return Err(last_err.unwrap_or_else(|| {
+            AppError::Message("Failed to download portable llama-server archive".to_string())
+        }));
+    }
+
+    on_progress(Some(16.0), "Extracting portable llama-server runtime");
+    match asset.archive_kind {
+        ArchiveKind::Zip => {
+            let ap = archive_path.clone();
+            let dest = install_dir.clone();
+            tokio::task::spawn_blocking(move || extract_zip_archive(&ap, &dest))
+                .await
+                .map_err(|e| AppError::Message(format!("Zip extract join failed: {e}")))??;
+        }
+        ArchiveKind::TarGz => {
+            extract_tar_gz_archive(&archive_path, &install_dir).await?;
+        }
+    }
+    let _ = tokio::fs::remove_file(&archive_path).await;
+
+    let exe_path = find_llama_server_recursive(&install_dir).ok_or_else(|| {
+        AppError::Message(format!(
+            "Portable runtime archive '{}' did not contain llama-server",
+            asset.asset_name
+        ))
+    })?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&exe_path, std::fs::Permissions::from_mode(0o755));
+    }
+
+    let rel = exe_path
+        .strip_prefix(&install_dir)
+        .map_err(|e| AppError::Message(format!("Invalid extracted runtime path: {e}")))?;
+    let rel_str = rel.to_string_lossy().to_string();
+    atomic_write_json(
+        &install_dir.join(".verified.json"),
+        &VerifiedRuntimeManifest {
+            tag: asset.tag.to_string(),
+            asset: asset.asset_name.to_string(),
+            sha256: asset.sha256.to_string(),
+            exe_rel_path: rel_str,
+        },
+    )?;
+
+    Ok(exe_path)
 }
 
 async fn ensure_ollama_daemon_running<F>(
@@ -520,36 +824,55 @@ where
         return Err(AppError::Message("Deploy cancelled by user".to_string()));
     }
 
-    if matches!(
-        engine,
-        LocalEngine::Vllm | LocalEngine::Sglang | LocalEngine::LmStudio
-    ) {
-        let _ = install_plan_for_host(engine)?;
-    }
-
-    let mut avail = detect_local_engine(engine);
-    if !avail.installed {
-        let plan = install_plan_for_host(engine)?;
-        let total = plan.steps.len().max(1);
-        for (idx, step) in plan.steps.iter().enumerate() {
-            let pct = 2.0 + ((idx as f64) / (total as f64)) * 8.0;
-            on_progress(Some(pct), &step.description);
-            run_cancellable_step(step, cancel).await?;
+    match engine {
+        LocalEngine::LlamaCpp => {
+            let mut avail = detect_local_engine(LocalEngine::LlamaCpp);
+            if !avail.installed {
+                let exe = ensure_portable_llama_server(
+                    current_os_family(),
+                    std::env::consts::ARCH,
+                    local_has_gpu_accel(),
+                    None,
+                    cancel,
+                    &mut on_progress,
+                )
+                .await?;
+                avail.installed = true;
+                avail.executable_path = Some(exe.to_string_lossy().to_string());
+                avail.version = Some(LLAMA_CPP_RELEASE_TAG.to_string());
+            }
+            Ok(avail)
         }
-        avail = detect_local_engine(engine);
-        if !avail.installed {
-            return Err(AppError::Message(format!(
-                "Installed {} but runtime executable was still not detected",
-                engine.as_str()
-            )));
+        LocalEngine::Ollama => {
+            let mut avail = detect_local_engine(LocalEngine::Ollama);
+            if !avail.installed {
+                return Err(AppError::Message(
+                    "Ollama was not found on this machine. Install Ollama from https://ollama.com/download or choose the built-in llama.cpp recipe."
+                        .to_string(),
+                ));
+            }
+            ensure_ollama_daemon_running(avail.executable_path.as_deref(), cancel, &mut on_progress)
+                .await?;
+            avail.running = true;
+            Ok(avail)
         }
+        LocalEngine::Mlx => {
+            let avail = detect_local_engine(LocalEngine::Mlx);
+            if !avail.installed {
+                return Err(AppError::Message(
+                    "mlx_lm.server was not found on this machine. Use the built-in llama.cpp recipe or install mlx-lm externally."
+                        .to_string(),
+                ));
+            }
+            Ok(avail)
+        }
+        LocalEngine::LmStudio => Err(AppError::InvalidInput(
+            "LM Studio is external discovery only; launch LM Studio separately or use the built-in llama.cpp recipe."
+                .to_string(),
+        )),
+        LocalEngine::Vllm | LocalEngine::Sglang => Err(AppError::InvalidInput(format!(
+            "{} deploys over SSH to remote Linux NVIDIA GPU hosts rather than local desktop auto-install",
+            engine.as_str()
+        ))),
     }
-
-    if engine == LocalEngine::Ollama {
-        ensure_ollama_daemon_running(avail.executable_path.as_deref(), cancel, &mut on_progress)
-            .await?;
-        avail.running = true;
-    }
-
-    Ok(avail)
 }

@@ -346,7 +346,10 @@ pub async fn ensure_local_proxy_takeover(
     warnings: &mut Vec<String>,
 ) {
     for binding in bound_tools {
-        if !matches!(binding.app_type, BindableAppId::Claude | BindableAppId::Codex) {
+        if !matches!(
+            binding.app_type,
+            BindableAppId::Claude | BindableAppId::Codex
+        ) {
             continue;
         }
         let app = binding.app_type.to_app_type();
@@ -356,8 +359,13 @@ pub async fn ensure_local_proxy_takeover(
                 .await
                 .map(|_| ())
         } else {
-            crate::mode::controller::enter_with_route(state, &app, false, Some(&binding.provider_id))
-                .await
+            crate::mode::controller::enter_with_route(
+                state,
+                &app,
+                false,
+                Some(&binding.provider_id),
+            )
+            .await
         };
         if let Err(err) = res {
             warnings.push(format!(

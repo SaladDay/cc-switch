@@ -5355,7 +5355,7 @@
       "title": "速度と性能のフロンティア",
       "frontierLegend": "推奨フロンティア",
       "candidateLegend": "その他の候補",
-      "baselineLegend": "Sonnet 4.5",
+      "baselineLegend": "クラウド比較",
       "yAxis": "Coding score",
       "xAxis": "速度 tok/s",
       "ariaLabel": "Pareto frontier chart comparing coding score and speed",

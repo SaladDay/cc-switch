@@ -5355,7 +5355,7 @@
       "title": "效果与速度曲线",
       "frontierLegend": "推荐前沿",
       "candidateLegend": "其它可选",
-      "baselineLegend": "Sonnet 4.5",
+      "baselineLegend": "云端参考",
       "yAxis": "编程能力",
       "xAxis": "速度 tok/s",
       "ariaLabel": "编程能力与生成速度帕累托前沿图",

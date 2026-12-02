@@ -5355,7 +5355,7 @@
       "title": "성능 및 속도 프런티어",
       "frontierLegend": "추천 프런티어",
       "candidateLegend": "기타 옵션",
-      "baselineLegend": "Sonnet 4.5",
+      "baselineLegend": "클라우드 기준",
       "yAxis": "Coding score",
       "xAxis": "속도 tok/s",
       "ariaLabel": "Pareto frontier chart comparing coding score and speed",

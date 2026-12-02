@@ -4,7 +4,9 @@ import {
   buildParetoGeometry,
   buildSmoothCurvePath,
   CLOUD_BASELINE,
+  CLOUD_BASELINES,
   extractParetoFrontier,
+  getVisibleCloudBaselines,
 } from "@/lib/localModels/pareto";
 
 function makeModel(
@@ -85,11 +87,27 @@ describe("Pareto frontier geometry", () => {
     ];
 
     const geometry = buildParetoGeometry(models);
+    const highestCloudScore = Math.max(
+      ...CLOUD_BASELINES.map((anchor) => anchor.codingScore),
+    );
+    expect(geometry.yMax).toBeGreaterThanOrEqual(Math.ceil(highestCloudScore));
     expect(geometry.yMax).toBeGreaterThanOrEqual(
       Math.ceil(CLOUD_BASELINE.codingScore),
     );
     expect(geometry.xTicks).toEqual([10, 15, 20, 25, 30, 35, 40]);
-    expect(geometry.yTicks).toEqual([50, 60, 70, 80, 90]);
+    expect(geometry.yTicks).toEqual([50, 60, 70, 80, 90, 100]);
+    expect(
+      CLOUD_BASELINES.some((anchor) => anchor.vendor === "anthropic"),
+    ).toBe(true);
+    expect(CLOUD_BASELINES.some((anchor) => anchor.vendor === "openai")).toBe(
+      true,
+    );
+    const filtered = getVisibleCloudBaselines(70, 90);
+    expect(filtered.map((anchor) => anchor.id)).toEqual([
+      "gpt-5",
+      "claude-sonnet-4-5",
+      "claude-haiku-4-5",
+    ]);
     expect(
       geometry.points.find((p) => p.modelId === "qwen3-8b")?.isSweetSpot,
     ).toBe(true);

@@ -286,6 +286,9 @@ describe("LocalModelsPage", () => {
 
     const baseline = screen.getByTestId("cloud-baseline");
     expect(baseline).toHaveTextContent(CLOUD_BASELINE.label);
+    expect(baseline).toHaveTextContent("GPT-5");
+    expect(baseline).toHaveTextContent("Claude Haiku 4.5");
+    expect(baseline).toHaveTextContent("GPT-4o mini");
 
     const fitsSection = screen.getByRole("region", {
       name: "localModels.discover.fitsTitle",

@@ -4,7 +4,7 @@ import type { DiscoverModel } from "@/lib/api/localModels";
 import {
   buildParetoGeometry,
   buildSmoothCurvePath,
-  CLOUD_BASELINE,
+  getVisibleCloudBaselines,
   type ParetoPoint,
 } from "@/lib/localModels/pareto";
 
@@ -93,9 +93,11 @@ export function ParetoChart({
   }));
   const curvePath = buildSmoothCurvePath(frontierCoords);
 
-  const baselineY = toY(CLOUD_BASELINE.codingScore);
+  const visibleBaselines = getVisibleCloudBaselines(
+    geometry.yMin,
+    geometry.yMax,
+  );
   const baselineRightX = SVG_W - PAD.right;
-  const baselineLineEndX = baselineRightX - 178;
 
   const candidatePoints: ParetoPoint[] = [];
   const frontierPoints: ParetoPoint[] = [];
@@ -136,7 +138,16 @@ export function ParetoChart({
     ) => !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
 
     const occupied: Array<{ x1: number; y1: number; x2: number; y2: number }> =
-      [];
+      getVisibleCloudBaselines(geometry.yMin, geometry.yMax).map((anchor) => {
+        const y = toY(anchor.codingScore);
+        const estLabelW = Math.max(88, anchor.label.length * 6.3);
+        return {
+          x1: SVG_W - PAD.right - estLabelW - 14,
+          y1: y - 8,
+          x2: SVG_W - PAD.right,
+          y2: y + 6,
+        };
+      });
     const placements = new Map<
       string,
       { x: number; y: number; anchor: "start" | "middle" | "end" }
@@ -402,32 +413,44 @@ export function ParetoChart({
         </text>
 
         <g data-testid="cloud-baseline">
-          <line
-            x1={PAD.left}
-            y1={baselineY}
-            x2={Math.max(PAD.left, baselineLineEndX)}
-            y2={baselineY}
-            stroke="var(--text-3)"
-            strokeOpacity={0.45}
-            strokeDasharray="3 3"
-          />
-          <text
-            x={baselineRightX - 14}
-            y={baselineY + 3.5}
-            textAnchor="end"
-            fill="var(--text-3)"
-            fontSize={11}
-          >
-            {CLOUD_BASELINE.label}
-          </text>
-          <circle
-            cx={baselineRightX - 4}
-            cy={baselineY}
-            r={3.75}
-            fill="var(--bg-card)"
-            stroke="var(--text-3)"
-            strokeWidth={1.5}
-          />
+          {visibleBaselines.map((anchor) => {
+            const baselineY = toY(anchor.codingScore);
+            const estLabelW = Math.max(88, anchor.label.length * 6.3);
+            const baselineLineEndX = Math.max(
+              PAD.left,
+              baselineRightX - estLabelW - 18,
+            );
+            return (
+              <g key={anchor.id} data-testid={`cloud-baseline-${anchor.id}`}>
+                <line
+                  x1={PAD.left}
+                  y1={baselineY}
+                  x2={baselineLineEndX}
+                  y2={baselineY}
+                  stroke="var(--text-3)"
+                  strokeOpacity={0.35}
+                  strokeDasharray="3 3"
+                />
+                <text
+                  x={baselineRightX - 14}
+                  y={baselineY + 3.5}
+                  textAnchor="end"
+                  fill="var(--text-3)"
+                  fontSize={10.5}
+                >
+                  {anchor.label}
+                </text>
+                <circle
+                  cx={baselineRightX - 4}
+                  cy={baselineY}
+                  r={3.25}
+                  fill="var(--bg-card)"
+                  stroke="var(--text-3)"
+                  strokeWidth={1.5}
+                />
+              </g>
+            );
+          })}
         </g>
 
         {curvePath && (

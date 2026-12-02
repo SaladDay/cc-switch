@@ -5355,7 +5355,7 @@
       "title": "Speed & Quality Frontier",
       "frontierLegend": "Recommended frontier",
       "candidateLegend": "Other options",
-      "baselineLegend": "Sonnet 4.5",
+      "baselineLegend": "Cloud-Referenz",
       "yAxis": "Coding score",
       "xAxis": "Tempo tok/s",
       "ariaLabel": "Pareto frontier chart comparing coding score and speed",

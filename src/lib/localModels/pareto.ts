@@ -1,11 +1,61 @@
 import type { DiscoverModel } from "@/lib/api/localModels";
 
-export const CLOUD_BASELINE = {
-  label: "Claude Sonnet 4.5 (64 tok/s)",
-  shortLabel: "Sonnet 4.5",
-  codingScore: 84.8,
-  speedTokS: 64,
-} as const;
+export type CloudBaselineVendor = "anthropic" | "openai";
+
+export interface CloudBaselineAnchor {
+  id: string;
+  label: string;
+  shortLabel: string;
+  codingScore: number;
+  speedTokS: number;
+  vendor: CloudBaselineVendor;
+}
+
+export const CLOUD_BASELINES: readonly CloudBaselineAnchor[] = [
+  {
+    id: "gpt-5",
+    label: "GPT-5 (78 tok/s)",
+    shortLabel: "GPT-5",
+    codingScore: 89.2,
+    speedTokS: 78,
+    vendor: "openai",
+  },
+  {
+    id: "claude-sonnet-4-5",
+    label: "Claude Sonnet 4.5 (64 tok/s)",
+    shortLabel: "Sonnet 4.5",
+    codingScore: 84.8,
+    speedTokS: 64,
+    vendor: "anthropic",
+  },
+  {
+    id: "claude-haiku-4-5",
+    label: "Claude Haiku 4.5 (112 tok/s)",
+    shortLabel: "Haiku 4.5",
+    codingScore: 73.5,
+    speedTokS: 112,
+    vendor: "anthropic",
+  },
+  {
+    id: "gpt-4o-mini",
+    label: "GPT-4o mini (96 tok/s)",
+    shortLabel: "GPT-4o mini",
+    codingScore: 63.0,
+    speedTokS: 96,
+    vendor: "openai",
+  },
+] as const;
+
+export const CLOUD_BASELINE: CloudBaselineAnchor = CLOUD_BASELINES[1];
+
+export function getVisibleCloudBaselines(
+  yMin: number,
+  yMax: number,
+): CloudBaselineAnchor[] {
+  return CLOUD_BASELINES.filter(
+    (anchor) => anchor.codingScore >= yMin && anchor.codingScore <= yMax,
+  );
+}
 
 export interface ParetoPoint {
   modelId: string;
@@ -122,7 +172,10 @@ export function buildParetoGeometry(
   const rawXMin = Math.min(...speeds);
   const rawXMax = Math.max(...speeds);
   const rawYMin = Math.min(...scores);
-  const rawYMax = Math.max(...scores, CLOUD_BASELINE.codingScore);
+  const rawYMax = Math.max(
+    ...scores,
+    ...CLOUD_BASELINES.map((anchor) => anchor.codingScore),
+  );
 
   const rawXSpan = Math.max(10, rawXMax - rawXMin);
   const xStep = pickXStep(rawXSpan);

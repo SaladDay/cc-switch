@@ -390,6 +390,8 @@ describe("LocalModelsPage", () => {
     fireEvent.click(bindBtn);
 
     const claudeCb = await screen.findByTestId("bind-tool-checkbox-claude");
+    const geminiCb = await screen.findByTestId("bind-tool-checkbox-gemini");
+    expect(geminiCb).toBeDisabled();
     fireEvent.click(claudeCb);
 
     const confirmBtn = await screen.findByTestId("confirm-bind-tools-btn");

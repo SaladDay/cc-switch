@@ -42,19 +42,27 @@ export function BindToolsDialog({
 
   useEffect(() => {
     if (service) {
-      setSelected(service.boundTools.map((b) => b.appType));
+      setSelected(
+        service.boundTools
+          .map((b) => b.appType)
+          .filter((id) => id !== "gemini"),
+      );
     }
   }, [service]);
 
   if (!service) return null;
 
   const toggle = (appId: BindableAppId, checked: boolean) => {
+    if (appId === "gemini") return;
     setSelected((prev) =>
       checked
         ? Array.from(new Set([...prev, appId]))
         : prev.filter((id) => id !== appId),
     );
   };
+
+  const usesProxyTranslation =
+    selected.includes("claude") || selected.includes("codex");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -71,23 +79,39 @@ export function BindToolsDialog({
               {t("localModels.bind.autoUpgradeNotice")}
             </div>
           )}
+          {usesProxyTranslation && (
+            <div className="rounded-control bg-subtle px-3 py-2 text-caption text-fg-2">
+              {t("localModels.bind.proxyAutoEnableNotice")}
+            </div>
+          )}
 
           <div className="space-y-2">
             {BINDABLE_TOOL_IDS.map((toolId) => {
-              const checked = selected.includes(toolId);
+              const disabled = toolId === "gemini";
+              const checked = !disabled && selected.includes(toolId);
               return (
                 <label
                   key={toolId}
                   className={cn(
-                    "flex cursor-pointer items-center justify-between rounded-control border px-3.5 py-2.5 text-body",
-                    checked
-                      ? "border-border-strong bg-subtle font-medium text-fg-1"
-                      : "border-border bg-surface text-fg-2",
+                    "flex items-center justify-between rounded-control border px-3.5 py-2.5 text-body",
+                    disabled
+                      ? "cursor-not-allowed border-border bg-subtle/40 text-fg-3 opacity-70"
+                      : checked
+                        ? "cursor-pointer border-border-strong bg-subtle font-medium text-fg-1"
+                        : "cursor-pointer border-border bg-surface text-fg-2",
                   )}
                 >
-                  <span>{BINDABLE_TOOL_LABELS[toolId]}</span>
+                  <span className="flex items-center gap-2">
+                    <span>{BINDABLE_TOOL_LABELS[toolId]}</span>
+                    {disabled && (
+                      <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-normal text-fg-3">
+                        {t("localModels.bind.unsupported")}
+                      </span>
+                    )}
+                  </span>
                   <Checkbox
                     checked={checked}
+                    disabled={disabled}
                     data-testid={`bind-tool-checkbox-${toolId}`}
                     onCheckedChange={(v) => toggle(toolId, v)}
                   />

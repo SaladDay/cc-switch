@@ -11,7 +11,7 @@ use super::domain::MIN_CODING_CONTEXT_TOKENS;
 use super::hardware::{
     load_nodes_state, probe_local_device, probe_ssh_device, save_nodes_state, PersistedSshNode,
 };
-use super::provider_upsert::apply_bindings_for_service;
+use super::provider_upsert::{apply_bindings_for_service, ensure_local_proxy_takeover};
 use super::runtime::LocalRuntimeManager;
 use super::ssh_deploy::{
     container_name_for_source, inspect_remote_managed_containers, RemoteContainerInfo,
@@ -386,8 +386,9 @@ impl LocalModelHostBackend for InProcessLocalBackend {
             upgraded_context = true;
         }
 
-        let (bound_tools, warnings) =
+        let (bound_tools, mut warnings) =
             apply_bindings_for_service(state, &target_service, &req.target_apps)?;
+        ensure_local_proxy_takeover(state, &bound_tools, &mut warnings).await;
 
         Ok(BindToolsResult {
             source_id: req.source_id,

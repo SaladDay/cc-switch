@@ -23,7 +23,7 @@ use super::domain::{
 };
 use super::engine_installer::ensure_local_engine_ready;
 use super::hardware::{load_nodes_state, probe_local_device, probe_ssh_device};
-use super::provider_upsert::apply_bindings_for_service;
+use super::provider_upsert::{apply_bindings_for_service, ensure_local_proxy_takeover};
 use super::ssh_deploy::{
     container_name_for_source, launch_remote_docker_container, open_ssh_tunnel,
     probe_remote_free_port, probe_remote_hf_cache_dir, read_remote_container_logs_tail,
@@ -459,7 +459,12 @@ impl LocalRuntimeManager {
                 gpu_indices: gpu_indices_out,
                 bound_tools: Vec::new(),
             };
-            apply_bindings_for_service(&ctx.state, &svc, &ctx.req.bind_tools)?;
+            let (bound_tools, mut bind_warnings) =
+                apply_bindings_for_service(&ctx.state, &svc, &ctx.req.bind_tools)?;
+            ensure_local_proxy_takeover(&ctx.state, &bound_tools, &mut bind_warnings).await;
+            for warning in bind_warnings {
+                log::warn!("[local_models] post-deploy bind warning: {warning}");
+            }
         }
 
         Ok(())

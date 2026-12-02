@@ -5413,7 +5413,9 @@
       "title": "{{name}} mit Tools verbinden",
       "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
       "confirm": "Verbindungen anwenden",
-      "success": "Connected local model to selected tools"
+      "success": "Connected local model to selected tools",
+      "unsupported": "Noch nicht unterstützt",
+      "proxyAutoEnableNotice": "Wird automatisch über den lokalen CC Switch Proxy zur Protokollübersetzung und KV-Cache-Erhaltung geleitet."
     },
     "ssh": {
       "addButton": "Add SSH machine",

@@ -5413,7 +5413,9 @@
       "title": "{{name}} 도구 연결",
       "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
       "confirm": "연결 적용",
-      "success": "선택한 도구에 로컬 모델을 연결했습니다"
+      "success": "선택한 도구에 로컬 모델을 연결했습니다",
+      "unsupported": "지원 예정",
+      "proxyAutoEnableNotice": "프로토콜 변환 및 KV 캐시 유지를 위해 CC Switch 로컬 프록시를 자동으로 통해 연결됩니다."
     },
     "ssh": {
       "addButton": "SSH 머신 추가",

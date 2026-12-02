@@ -5413,7 +5413,9 @@
       "title": "将 {{name}} 接入工具",
       "autoUpgradeNotice": "绑定前将自动优化 Ollama 上下文设置，防止写代码时截断。",
       "confirm": "应用绑定",
-      "success": "已将本地模型接入所选工具"
+      "success": "已将本地模型接入所选工具",
+      "unsupported": "暂不支持",
+      "proxyAutoEnableNotice": "将自动经由 CC Switch 本地代理完成协议转换与 KV 缓存保护。"
     },
     "ssh": {
       "addButton": "添加 SSH 机器",

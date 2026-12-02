@@ -160,6 +160,7 @@ export function InstallRecipeSheet({
     : deviceId !== "local";
 
   const toggleTool = (toolId: BindableAppId, checked: boolean) => {
+    if (toolId === "gemini") return;
     setSelectedTools((prev) =>
       checked
         ? Array.from(new Set([...prev, toolId]))
@@ -256,26 +257,43 @@ export function InstallRecipeSheet({
             </div>
             <div className="grid grid-cols-2 gap-2">
               {BINDABLE_TOOL_IDS.map((toolId) => {
-                const checked = selectedTools.includes(toolId);
+                const disabled = toolId === "gemini";
+                const checked = !disabled && selectedTools.includes(toolId);
                 return (
                   <label
                     key={toolId}
                     className={cn(
-                      "flex cursor-pointer items-center gap-2 rounded-control border px-3 py-2 text-body",
-                      checked
-                        ? "border-border-strong bg-subtle font-medium text-fg-1"
-                        : "border-border bg-surface text-fg-2",
+                      "flex items-center justify-between gap-2 rounded-control border px-3 py-2 text-body",
+                      disabled
+                        ? "cursor-not-allowed border-border bg-subtle/40 text-fg-3 opacity-70"
+                        : checked
+                          ? "cursor-pointer border-border-strong bg-subtle font-medium text-fg-1"
+                          : "cursor-pointer border-border bg-surface text-fg-2",
                     )}
                   >
-                    <Checkbox
-                      checked={checked}
-                      onCheckedChange={(v) => toggleTool(toolId, v)}
-                    />
-                    <span>{BINDABLE_TOOL_LABELS[toolId]}</span>
+                    <span className="flex items-center gap-2">
+                      <Checkbox
+                        checked={checked}
+                        disabled={disabled}
+                        onCheckedChange={(v) => toggleTool(toolId, v)}
+                      />
+                      <span>{BINDABLE_TOOL_LABELS[toolId]}</span>
+                    </span>
+                    {disabled && (
+                      <span className="text-[11px] text-fg-3">
+                        {t("localModels.bind.unsupported")}
+                      </span>
+                    )}
                   </label>
                 );
               })}
             </div>
+            {(selectedTools.includes("claude") ||
+              selectedTools.includes("codex")) && (
+              <div className="rounded-control bg-subtle px-3 py-2 text-caption text-fg-2">
+                {t("localModels.bind.proxyAutoEnableNotice")}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-between rounded-panel border border-border px-3.5 py-2.5">

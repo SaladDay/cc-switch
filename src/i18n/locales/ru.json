@@ -5411,7 +5411,9 @@
       "title": "Подключить {{name}}",
       "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
       "confirm": "Применить",
-      "success": "Connected local model to selected tools"
+      "success": "Connected local model to selected tools",
+      "unsupported": "Пока не поддерживается",
+      "proxyAutoEnableNotice": "Маршрутизируется через локальный прокси CC Switch для трансляции протокола и сохранения KV-кэша."
     },
     "ssh": {
       "addButton": "Add SSH machine",

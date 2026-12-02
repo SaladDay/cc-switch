@@ -235,9 +235,17 @@ fn capability_table_and_settings_builders_are_valid() {
         LocalBindCapability::Supported { is_additive: false }
     );
     assert_eq!(
+        local_bind_capability(&AppType::Codex),
+        LocalBindCapability::Supported { is_additive: false }
+    );
+    assert_eq!(
         local_bind_capability(&AppType::OpenCode),
         LocalBindCapability::Supported { is_additive: true }
     );
+    assert!(matches!(
+        local_bind_capability(&AppType::Gemini),
+        LocalBindCapability::Unsupported { .. }
+    ));
     assert!(matches!(
         local_bind_capability(&AppType::OpenClaw),
         LocalBindCapability::Unsupported { .. }
@@ -249,14 +257,40 @@ fn capability_table_and_settings_builders_are_valid() {
         "qwen3-coder:30b-64k",
         65_536,
     );
+    let (claude_cfg, claude_meta) =
+        build_local_provider_payload(&AppType::Claude, &svc, ContextTokens::K64)
+            .expect("claude cfg");
+    assert_eq!(claude_meta.api_format.as_deref(), Some("openai_chat"));
+    assert_eq!(
+        claude_cfg["env"]["ANTHROPIC_BASE_URL"],
+        "http://127.0.0.1:11434"
+    );
+
     let (codex_cfg, meta) =
         build_local_provider_payload(&AppType::Codex, &svc, ContextTokens::K64).expect("codex cfg");
+    assert_eq!(meta.api_format.as_deref(), Some("openai_chat"));
     assert_eq!(
         meta.local_source.as_ref().map(|l| l.source_id.as_str()),
         Some(svc.source_id.as_str())
     );
     let toml_text = codex_cfg["config"].as_str().expect("toml config");
     crate::codex_config::validate_config_toml(toml_text).expect("valid codex toml");
+    assert!(toml_text.contains("model_context_window = 65536"));
+    assert!(toml_text.contains("model_auto_compact_token_limit = 55706"));
+
+    let (opencode_cfg, _) =
+        build_local_provider_payload(&AppType::OpenCode, &svc, ContextTokens::K64)
+            .expect("opencode cfg");
+    assert_eq!(
+        opencode_cfg["models"]["qwen3-coder:30b-64k"]["limit"]["context"],
+        65_536
+    );
+    assert_eq!(
+        opencode_cfg["models"]["qwen3-coder:30b-64k"]["limit"]["output"],
+        8_192
+    );
+
+    assert!(build_local_provider_payload(&AppType::Gemini, &svc, ContextTokens::K64).is_err());
 }
 
 #[test]
@@ -642,16 +676,19 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
         65_536,
     );
 
-    let all_apps = [
+    let supported_apps = [
         BindableAppId::Claude,
         BindableAppId::Codex,
         BindableAppId::Opencode,
-        BindableAppId::Gemini,
     ];
     let (bindings, warnings) =
-        apply_bindings_for_service(&state, &svc, &all_apps).expect("initial bind");
+        apply_bindings_for_service(&state, &svc, &supported_apps).expect("initial bind");
     assert!(warnings.is_empty());
-    assert_eq!(bindings.len(), 4);
+    assert_eq!(bindings.len(), 3);
+
+    let gemini_err = apply_bindings_for_service(&state, &svc, &[BindableAppId::Gemini])
+        .expect_err("gemini should reject unsupported local bind");
+    assert!(matches!(gemini_err, AppError::InvalidInput(_)));
 
     let claude_json: Value = serde_json::from_str(
         &std::fs::read_to_string(crate::config::get_claude_settings_path())
@@ -669,6 +706,7 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
     assert!(codex_toml.contains("qwen3-coder:30b-64k"));
     assert!(codex_toml.contains("http://127.0.0.1:11434/v1"));
     assert!(codex_toml.contains("ccs-local"));
+    assert!(codex_toml.contains("model_context_window = 65536"));
 
     let opencode_json: Value = serde_json::from_str(
         &std::fs::read_to_string(
@@ -685,12 +723,13 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
         opencode_json["provider"][&oc_binding.provider_id]["options"]["baseURL"],
         "http://127.0.0.1:11434/v1"
     );
+    assert_eq!(
+        opencode_json["provider"][&oc_binding.provider_id]["models"]["qwen3-coder:30b-64k"]
+            ["limit"]["context"],
+        65_536
+    );
 
-    let gemini_env =
-        std::fs::read_to_string(crate::gemini_config::get_gemini_env_path()).expect("gemini env");
-    assert!(gemini_env.contains("GEMINI_MODEL=qwen3-coder:30b-64k"));
-
-    for app in ["claude", "codex", "opencode", "gemini"] {
+    for app in ["claude", "codex", "opencode"] {
         let p = state
             .db
             .find_provider_by_local_source_id(app, &svc.source_id)
@@ -703,6 +742,12 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
                 .map(|l| l.source_id.as_str()),
             Some(svc.source_id.as_str())
         );
+        if matches!(app, "claude" | "codex") {
+            assert_eq!(
+                p.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+                Some("openai_chat")
+            );
+        }
     }
 
     let mut claude_row = state
@@ -723,7 +768,7 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
         .add_to_failover_queue("claude", &orig_id)
         .expect("add to failover queue");
 
-    apply_bindings_for_service(&state, &svc, &all_apps).expect("idempotent re-bind");
+    apply_bindings_for_service(&state, &svc, &supported_apps).expect("idempotent re-bind");
 
     let all_claude = state.db.get_all_providers("claude").expect("all claude");
     assert_eq!(all_claude.len(), 1);
@@ -750,10 +795,10 @@ fn apply_bindings_e2e_writes_live_configs_is_idempotent_and_unbinds_cleanly() {
         .expect("save fallback");
 
     let (remaining, unbind_warnings) =
-        apply_bindings_for_service(&state, &svc, &[BindableAppId::Codex, BindableAppId::Gemini])
+        apply_bindings_for_service(&state, &svc, &[BindableAppId::Codex])
             .expect("unbind claude and opencode");
     assert!(unbind_warnings.is_empty());
-    assert_eq!(remaining.len(), 2);
+    assert_eq!(remaining.len(), 1);
 
     assert_eq!(
         state

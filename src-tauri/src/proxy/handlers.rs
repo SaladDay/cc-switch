@@ -269,6 +269,31 @@ pub async fn handle_messages(
     handle_messages_for_app(state, request, AppType::Claude, "Claude", "claude", None).await
 }
 
+fn accumulate_json_string_bytes(value: &Value) -> usize {
+    match value {
+        Value::String(s) => s.len(),
+        Value::Array(items) => items.iter().map(accumulate_json_string_bytes).sum(),
+        Value::Object(map) => map.values().map(accumulate_json_string_bytes).sum(),
+        _ => 0,
+    }
+}
+
+pub(crate) fn estimate_anthropic_input_tokens(body: &Value) -> u64 {
+    let mut bytes = 0_usize;
+    for key in ["system", "messages", "tools"] {
+        if let Some(val) = body.get(key) {
+            bytes = bytes.saturating_add(accumulate_json_string_bytes(val));
+        }
+    }
+    ((bytes as f64) / 3.5).ceil().max(1.0) as u64
+}
+
+pub async fn handle_messages_count_tokens(Json(body): Json<Value>) -> Json<Value> {
+    Json(json!({
+        "input_tokens": estimate_anthropic_input_tokens(&body)
+    }))
+}
+
 pub async fn handle_claude_desktop_messages(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
@@ -5534,5 +5559,29 @@ mod stack_tests {
         .expect("models");
         let (_, body) = json_of(response).await;
         assert_eq!(body, json!({ "data": [], "has_more": false }));
+    }
+
+    #[tokio::test]
+    async fn messages_count_tokens_returns_positive_estimate() {
+        let Json(short) = handle_messages_count_tokens(Json(json!({
+            "model": "qwen3",
+            "messages": []
+        })))
+        .await;
+        assert_eq!(short, json!({ "input_tokens": 1 }));
+
+        let Json(rich) = handle_messages_count_tokens(Json(json!({
+            "model": "qwen3",
+            "system": "You are a helpful coding assistant.",
+            "messages": [
+                { "role": "user", "content": "Explain how Rust ownership prevents data races in async workers." }
+            ],
+            "tools": [
+                { "name": "read_file", "description": "Read a file from disk", "input_schema": { "type": "object" } }
+            ]
+        })))
+        .await;
+        let tokens = rich["input_tokens"].as_u64().expect("input_tokens u64");
+        assert!(tokens >= 30, "expected >= 30 tokens, got {tokens}");
     }
 }

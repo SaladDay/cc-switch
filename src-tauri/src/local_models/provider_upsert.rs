@@ -19,7 +19,9 @@ pub const fn local_bind_capability(app: &AppType) -> LocalBindCapability {
     match app {
         AppType::Claude => LocalBindCapability::Supported { is_additive: false },
         AppType::Codex => LocalBindCapability::Supported { is_additive: false },
-        AppType::Gemini => LocalBindCapability::Supported { is_additive: false },
+        AppType::Gemini => LocalBindCapability::Unsupported {
+            reason: "Gemini CLI requires native Gemini endpoints; local OpenAI-compatible translation is not yet supported",
+        },
         AppType::OpenCode => LocalBindCapability::Supported { is_additive: true },
         AppType::ClaudeDesktop => LocalBindCapability::Unsupported {
             reason: "Claude Desktop uses managed gateway routing rather than local direct configs",
@@ -101,18 +103,11 @@ pub fn build_local_provider_payload(
 
     let settings_config = match app {
         AppType::Claude => {
-            if !service.supports_anthropic {
-                meta.api_format = Some("openai_chat".to_string());
-            }
-            let claude_url = if service.supports_anthropic {
-                base_root.clone()
-            } else {
-                openai_v1.clone()
-            };
+            meta.api_format = Some("openai_chat".to_string());
             json!({
                 "env": {
                     "ANTHROPIC_AUTH_TOKEN": "ccs-local",
-                    "ANTHROPIC_BASE_URL": claude_url,
+                    "ANTHROPIC_BASE_URL": base_root,
                     "ANTHROPIC_MODEL": model,
                     "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
                     "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
@@ -121,6 +116,7 @@ pub fn build_local_provider_payload(
             })
         }
         AppType::Codex => {
+            meta.api_format = Some("openai_chat".to_string());
             let mut provider_table = toml_edit::Table::new();
             provider_table.insert("name", toml_edit::value("custom"));
             provider_table.insert("base_url", toml_edit::value(openai_v1));
@@ -131,9 +127,18 @@ pub fn build_local_provider_payload(
             providers_table.set_implicit(true);
             providers_table.insert("custom", toml_edit::Item::Table(provider_table));
 
+            let auto_compact_limit = ((effective_ctx.get() as f64) * 0.85).round() as i64;
             let mut doc = toml_edit::DocumentMut::new();
             doc.insert("model_provider", toml_edit::value("custom"));
             doc.insert("model", toml_edit::value(model));
+            doc.insert(
+                "model_context_window",
+                toml_edit::value(effective_ctx.get() as i64),
+            );
+            doc.insert(
+                "model_auto_compact_token_limit",
+                toml_edit::value(auto_compact_limit),
+            );
             doc.insert("model_providers", toml_edit::Item::Table(providers_table));
             let config_toml = doc.to_string();
             crate::codex_config::validate_config_toml(&config_toml)?;
@@ -145,6 +150,7 @@ pub fn build_local_provider_payload(
             })
         }
         AppType::OpenCode => {
+            let output_limit = (effective_ctx.get() / 8).clamp(4096, 16384);
             json!({
                 "npm": "@ai-sdk/openai-compatible",
                 "name": format!("{} ({})", service.display_name, service.engine.as_str()),
@@ -154,17 +160,12 @@ pub fn build_local_provider_payload(
                 },
                 "models": {
                     model: {
-                        "name": service.display_name
+                        "name": service.display_name,
+                        "limit": {
+                            "context": effective_ctx.get(),
+                            "output": output_limit
+                        }
                     }
-                }
-            })
-        }
-        AppType::Gemini => {
-            json!({
-                "env": {
-                    "GEMINI_API_KEY": "ccs-local",
-                    "GOOGLE_GEMINI_BASE_URL": openai_v1,
-                    "GEMINI_MODEL": model
                 }
             })
         }
@@ -221,7 +222,7 @@ fn upsert_and_activate_app(
         prev.category = Some("custom".to_string());
         let mut merged_meta = prev.meta.unwrap_or_default();
         merged_meta.local_source = local_meta.local_source;
-        if bindable == BindableAppId::Claude {
+        if matches!(bindable, BindableAppId::Claude | BindableAppId::Codex) {
             merged_meta.api_format = local_meta.api_format;
         }
         if is_additive {
@@ -306,7 +307,10 @@ pub fn apply_bindings_for_service(
             continue;
         }
         let app = old_bindable.to_app_type();
-        let is_additive = require_bind_capability(&app)?;
+        let is_additive = matches!(
+            local_bind_capability(&app),
+            LocalBindCapability::Supported { is_additive: true }
+        );
         if is_additive {
             ProviderService::remove_from_live_config(state, app, &old.provider_id)?;
         } else if old.is_current {
@@ -334,4 +338,32 @@ pub fn apply_bindings_for_service(
     }
 
     Ok((active_bindings, warnings))
+}
+
+pub async fn ensure_local_proxy_takeover(
+    state: &AppState,
+    bound_tools: &[ActiveBindingDto],
+    warnings: &mut Vec<String>,
+) {
+    for binding in bound_tools {
+        if !matches!(binding.app_type, BindableAppId::Claude | BindableAppId::Codex) {
+            continue;
+        }
+        let app = binding.app_type.to_app_type();
+        let mode = crate::mode::current::mode_state(&app);
+        let res = if mode.is_proxy() {
+            crate::mode::controller::set_route(state, &app, &binding.provider_id)
+                .await
+                .map(|_| ())
+        } else {
+            crate::mode::controller::enter_with_route(state, &app, false, Some(&binding.provider_id))
+                .await
+        };
+        if let Err(err) = res {
+            warnings.push(format!(
+                "{} connected, but enabling CC Switch proxy takeover failed: {err}",
+                binding.app_type.as_str()
+            ));
+        }
+    }
 }

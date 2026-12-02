@@ -4,8 +4,8 @@ use std::num::NonZeroU8;
 use std::sync::LazyLock;
 
 use super::domain::{
-    compute_pareto_frontier_ids, compute_safe_auto_context, estimate_vram, ContextTokens,
-    EngineRuntimeClass, KvArch, KvDtype, GIB_BYTES,
+    calc_vram_budget_from_gpus, compute_pareto_frontier_ids, compute_safe_auto_context,
+    estimate_vram, ContextTokens, EngineRuntimeClass, GpuSlot, KvArch, KvDtype, GIB_BYTES,
 };
 use super::types::{
     DeviceNodeDto, DiscoverModelDto, FitStatus, HardwareVendor, LocalEngine, LocalServiceDto,
@@ -141,6 +141,21 @@ pub struct CatalogCapabilities {
     pub reasoning: bool,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogLaunchTemplate {
+    #[serde(default)]
+    pub docker_image: Option<String>,
+    #[serde(default)]
+    pub tool_call_parser: Option<String>,
+    #[serde(default)]
+    pub reasoning_parser: Option<String>,
+    #[serde(default)]
+    pub extra_args: Vec<String>,
+    #[serde(default)]
+    pub supported_tp_degrees: Vec<u32>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogRecipe {
@@ -151,6 +166,8 @@ pub struct CatalogRecipe {
     pub weight_bytes_per_param: f64,
     pub artifact: CatalogArtifact,
     pub context_policy: CatalogContextPolicy,
+    #[serde(default)]
+    pub launch_template: Option<CatalogLaunchTemplate>,
     #[serde(default)]
     pub status: CatalogStatus,
 }
@@ -360,8 +377,28 @@ pub fn discover_models_for_device(
     device: &DeviceNodeDto,
     services: &[LocalServiceDto],
 ) -> Vec<DiscoverModelDto> {
-    let budget_bytes = ((device.memory_pool_gb.max(1.0)) * (GIB_BYTES as f64)) as u64;
-    let tp = NonZeroU8::new(device.gpus.len().clamp(1, 8) as u8).unwrap_or(NonZeroU8::MIN);
+    let (budget_gb, active_gpu_count) =
+        if device.vendor == HardwareVendor::Nvidia && !device.gpus.is_empty() {
+            let slots: Vec<GpuSlot> = device
+                .gpus
+                .iter()
+                .map(|g| GpuSlot {
+                    index: g.index,
+                    total_vram_gb: g.total_vram_gb,
+                    free_vram_gb: g.free_vram_gb,
+                    in_use_by_external: g.in_use_by_external,
+                })
+                .collect();
+            let idle_count = slots
+                .iter()
+                .filter(|g| !g.in_use_by_external && g.free_vram_gb >= 1.0)
+                .count();
+            (calc_vram_budget_from_gpus(&slots), idle_count.max(1))
+        } else {
+            (device.memory_pool_gb.max(1.0), device.gpus.len().max(1))
+        };
+    let budget_bytes = (budget_gb * (GIB_BYTES as f64)) as u64;
+    let tp = NonZeroU8::new(active_gpu_count.clamp(1, 8) as u8).unwrap_or(NonZeroU8::MIN);
     let installed_engines: HashSet<LocalEngine> = device
         .engines
         .iter()

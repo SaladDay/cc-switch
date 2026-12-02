@@ -14,6 +14,7 @@ export type LocalEngine =
 export type ServiceStatus = "running" | "stopped" | "external" | "error";
 export type DeployStage =
   | "preparing"
+  | "installingEngine"
   | "downloading"
   | "configuring"
   | "starting"
@@ -28,6 +29,7 @@ export interface GpuDescriptor {
   name: string;
   totalVramGb: number;
   freeVramGb: number;
+  inUseByExternal?: boolean;
 }
 
 export interface EngineAvailability {
@@ -124,6 +126,9 @@ export interface LocalService {
   keepAlive: boolean;
   removable: boolean;
   supportsAnthropic: boolean;
+  isRemote?: boolean;
+  sshTarget?: string | null;
+  gpuIndices?: number[] | null;
   boundTools: ActiveBinding[];
 }
 

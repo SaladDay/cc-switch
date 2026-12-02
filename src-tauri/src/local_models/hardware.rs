@@ -1,10 +1,13 @@
 use crate::config::get_app_config_dir;
 use crate::error::AppError;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Command;
 
 use super::discovery::atomic_write_json;
+use super::domain::{calc_vram_budget_from_gpus, GpuSlot};
+use super::engine_installer::managed_mlx_python_path;
 use super::types::{
     DeviceKind, DeviceNodeDto, EngineAvailabilityDto, GpuDescriptorDto, HardwareVendor,
     LocalEngine, OsFamily,
@@ -62,12 +65,18 @@ fn run_command_stdout(program: &str, args: &[&str]) -> Option<String> {
     }
 }
 
-fn resolve_binary_path(bin: &str) -> Option<String> {
+pub fn resolve_binary_path(bin: &str) -> Option<String> {
     if let Some(found) = run_command_stdout("which", &[bin]) {
         return Some(found);
     }
     for prefix in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
         let candidate = std::path::Path::new(prefix).join(bin);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().to_string());
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let candidate = std::path::Path::new(&home).join(".local/bin").join(bin);
         if candidate.is_file() {
             return Some(candidate.to_string_lossy().to_string());
         }
@@ -98,6 +107,17 @@ fn detect_tool_binary(
 }
 
 #[cfg(target_os = "macos")]
+fn probe_python_mlx(py_path: &str) -> Option<String> {
+    run_command_stdout(
+        py_path,
+        &[
+            "-c",
+            "import importlib.metadata, mlx_lm.server; print(importlib.metadata.version('mlx-lm'))",
+        ],
+    )
+}
+
+#[cfg(target_os = "macos")]
 fn detect_mlx_engine() -> EngineAvailabilityDto {
     let cli = detect_tool_binary(LocalEngine::Mlx, "mlx_lm.server", "--help");
     if cli.installed {
@@ -109,16 +129,24 @@ fn detect_mlx_engine() -> EngineAvailabilityDto {
             executable_path: cli.executable_path,
         };
     }
+
+    if let Ok(managed_py) = managed_mlx_python_path() {
+        if managed_py.is_file() {
+            let py_str = managed_py.to_string_lossy().to_string();
+            if let Some(ver) = probe_python_mlx(&py_str) {
+                return EngineAvailabilityDto {
+                    engine: LocalEngine::Mlx,
+                    installed: true,
+                    running: false,
+                    version: Some(ver),
+                    executable_path: Some(py_str),
+                };
+            }
+        }
+    }
+
     let py_path = resolve_binary_path("python3");
-    let py_ver = py_path.as_deref().and_then(|py| {
-        run_command_stdout(
-            py,
-            &[
-                "-c",
-                "import importlib.metadata; print(importlib.metadata.version('mlx-lm'))",
-            ],
-        )
-    });
+    let py_ver = py_path.as_deref().and_then(probe_python_mlx);
     EngineAvailabilityDto {
         engine: LocalEngine::Mlx,
         installed: py_ver.is_some(),
@@ -128,9 +156,63 @@ fn detect_mlx_engine() -> EngineAvailabilityDto {
     }
 }
 
-pub fn parse_nvidia_smi_csv(raw: &str) -> Vec<GpuDescriptorDto> {
+pub fn detect_local_engine(engine: LocalEngine) -> EngineAvailabilityDto {
+    match engine {
+        LocalEngine::Ollama => detect_tool_binary(LocalEngine::Ollama, "ollama", "--version"),
+        LocalEngine::LlamaCpp => {
+            detect_tool_binary(LocalEngine::LlamaCpp, "llama-server", "--version")
+        }
+        LocalEngine::Mlx => {
+            #[cfg(target_os = "macos")]
+            {
+                detect_mlx_engine()
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                EngineAvailabilityDto {
+                    engine: LocalEngine::Mlx,
+                    installed: false,
+                    running: false,
+                    version: None,
+                    executable_path: None,
+                }
+            }
+        }
+        other => EngineAvailabilityDto {
+            engine: other,
+            installed: false,
+            running: false,
+            version: None,
+            executable_path: None,
+        },
+    }
+}
+
+pub fn parse_nvidia_smi_probe_excluding_pids(
+    gpu_csv: &str,
+    compute_apps_csv: &str,
+    managed_pids: &HashSet<u32>,
+) -> Vec<GpuDescriptorDto> {
+    let mut busy_gpu_keys: HashSet<String> = HashSet::new();
+    for line in compute_apps_csv.lines() {
+        let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let key = parts[0];
+        if key.is_empty() {
+            continue;
+        }
+        let Ok(pid) = parts[1].parse::<u32>() else {
+            continue;
+        };
+        if pid > 0 && !managed_pids.contains(&pid) {
+            busy_gpu_keys.insert(key.to_string());
+        }
+    }
+
     let mut gpus = Vec::new();
-    for line in raw.lines() {
+    for line in gpu_csv.lines() {
         let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
         if parts.len() < 4 {
             continue;
@@ -143,14 +225,26 @@ pub fn parse_nvidia_smi_csv(raw: &str) -> Vec<GpuDescriptorDto> {
         if total_mib <= 0.0 {
             continue;
         }
+        let gpu_uuid = parts.get(4).copied().unwrap_or("");
+        let in_use_by_external = (!gpu_uuid.is_empty() && busy_gpu_keys.contains(gpu_uuid))
+            || busy_gpu_keys.contains(&index.to_string());
         gpus.push(GpuDescriptorDto {
             index,
             name: parts[1].to_string(),
             total_vram_gb: (total_mib / 1024.0 * 10.0).round() / 10.0,
             free_vram_gb: (free_mib / 1024.0 * 10.0).round() / 10.0,
+            in_use_by_external,
         });
     }
     gpus
+}
+
+pub fn parse_nvidia_smi_probe(gpu_csv: &str, compute_apps_csv: &str) -> Vec<GpuDescriptorDto> {
+    parse_nvidia_smi_probe_excluding_pids(gpu_csv, compute_apps_csv, &HashSet::new())
+}
+
+pub fn parse_nvidia_smi_csv(raw: &str) -> Vec<GpuDescriptorDto> {
+    parse_nvidia_smi_probe(raw, "")
 }
 
 #[cfg(target_os = "macos")]
@@ -265,6 +359,7 @@ pub fn probe_local_device() -> DeviceNodeDto {
                 name: format!("{chip} Metal"),
                 total_vram_gb: pool_gb,
                 free_vram_gb: pool_gb,
+                in_use_by_external: false,
             }],
             engines: vec![ollama, mlx, llama_cpp],
         };
@@ -275,15 +370,36 @@ pub fn probe_local_device() -> DeviceNodeDto {
         let nvidia_out = run_command_stdout(
             "nvidia-smi",
             &[
-                "--query-gpu=index,name,memory.total,memory.free",
+                "--query-gpu=index,name,memory.total,memory.free,gpu_uuid",
                 "--format=csv,noheader,nounits",
+            ],
+        );
+        let apps_out = run_command_stdout(
+            "nvidia-smi",
+            &[
+                "--query-compute-apps=gpu_uuid,pid",
+                "--format=csv,noheader",
             ],
         );
         let gpus = nvidia_out
             .as_deref()
-            .map(parse_nvidia_smi_csv)
+            .map(|raw| parse_nvidia_smi_probe(raw, apps_out.as_deref().unwrap_or("")))
             .unwrap_or_default();
         let total_vram: f64 = gpus.iter().map(|g| g.total_vram_gb).sum();
+        let pool_gb = if gpus.is_empty() {
+            16.0
+        } else {
+            let slots: Vec<GpuSlot> = gpus
+                .iter()
+                .map(|g| GpuSlot {
+                    index: g.index,
+                    total_vram_gb: g.total_vram_gb,
+                    free_vram_gb: g.free_vram_gb,
+                    in_use_by_external: g.in_use_by_external,
+                })
+                .collect();
+            calc_vram_budget_from_gpus(&slots)
+        };
         let vendor = if gpus.is_empty() {
             HardwareVendor::Cpu
         } else {
@@ -321,7 +437,7 @@ pub fn probe_local_device() -> DeviceNodeDto {
             ssh_target: None,
             reachable: true,
             error_message: None,
-            memory_pool_gb: total_vram.max(16.0),
+            memory_pool_gb: pool_gb,
             total_memory_gb: total_vram.max(16.0),
             memory_bandwidth_gbps: bw,
             gpus,
@@ -356,13 +472,31 @@ pub fn probe_ssh_device(
     display_name_override: Option<&str>,
 ) -> Result<DeviceNodeDto, AppError> {
     let clean_target = validate_ssh_target(target)?;
-    let script = "uname -s; echo '---GPU---'; nvidia-smi --query-gpu=index,name,memory.total,memory.free --format=csv,noheader,nounits 2>/dev/null || true; echo '---MEM---'; awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || sysctl -n hw.memsize 2>/dev/null || true; echo '---ENG---'; command -v ollama >/dev/null 2>&1 && echo ollama; command -v vllm >/dev/null 2>&1 && echo vllm; command -v llama-server >/dev/null 2>&1 && echo llama_cpp; true";
+    let script = concat!(
+        "uname -s; ",
+        "echo '---GPU---'; ",
+        "nvidia-smi --query-gpu=index,name,memory.total,memory.free,gpu_uuid --format=csv,noheader,nounits 2>/dev/null || true; ",
+        "echo '---APPS---'; ",
+        "nvidia-smi --query-compute-apps=gpu_uuid,pid --format=csv,noheader 2>/dev/null || true; ",
+        "echo '---MGD_PIDS---'; ",
+        "for c in $(docker ps -q --filter label=ccs.managed=true 2>/dev/null); do docker top \"$c\" -eo pid 2>/dev/null | tail -n +2; done || true; ",
+        "echo '---MEM---'; ",
+        "awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || sysctl -n hw.memsize 2>/dev/null || true; ",
+        "echo '---ENG---'; ",
+        "command -v ollama >/dev/null 2>&1 && echo ollama; ",
+        "command -v vllm >/dev/null 2>&1 && echo vllm; ",
+        "command -v llama-server >/dev/null 2>&1 && echo llama_cpp; ",
+        "command -v docker >/dev/null 2>&1 && echo docker; ",
+        "command -v python3 >/dev/null 2>&1 && python3 -c \"import sglang\" >/dev/null 2>&1 && echo sglang; ",
+        "command -v nvidia-container-runtime >/dev/null 2>&1 && echo nvidia_container_runtime; ",
+        "true"
+    );
     let output = Command::new("ssh")
         .args([
             "-o",
             "BatchMode=yes",
             "-o",
-            "ConnectTimeout=6",
+            "ConnectTimeout=5",
             "-o",
             "StrictHostKeyChecking=accept-new",
             &clean_target,
@@ -384,12 +518,16 @@ pub fn probe_ssh_device(
     let mut section = "os";
     let mut os_raw = String::new();
     let mut gpu_raw = String::new();
+    let mut apps_raw = String::new();
+    let mut mgd_pids_raw = String::new();
     let mut mem_raw = String::new();
     let mut eng_raw = String::new();
 
     for line in stdout.lines() {
         match line.trim() {
             "---GPU---" => section = "gpu",
+            "---APPS---" => section = "apps",
+            "---MGD_PIDS---" => section = "mgd_pids",
             "---MEM---" => section = "mem",
             "---ENG---" => section = "eng",
             _ => match section {
@@ -401,6 +539,14 @@ pub fn probe_ssh_device(
                 "gpu" => {
                     gpu_raw.push_str(line);
                     gpu_raw.push('\n');
+                }
+                "apps" => {
+                    apps_raw.push_str(line);
+                    apps_raw.push('\n');
+                }
+                "mgd_pids" => {
+                    mgd_pids_raw.push_str(line);
+                    mgd_pids_raw.push('\n');
                 }
                 "mem" => {
                     if mem_raw.is_empty() {
@@ -416,7 +562,17 @@ pub fn probe_ssh_device(
         }
     }
 
-    let gpus = parse_nvidia_smi_csv(&gpu_raw);
+    let managed_pids: HashSet<u32> = mgd_pids_raw
+        .split_whitespace()
+        .filter_map(|s| s.parse::<u32>().ok())
+        .collect();
+    let gpus = if apps_raw.trim().is_empty() {
+        parse_nvidia_smi_csv(&gpu_raw)
+    } else if managed_pids.is_empty() {
+        parse_nvidia_smi_probe(&gpu_raw, &apps_raw)
+    } else {
+        parse_nvidia_smi_probe_excluding_pids(&gpu_raw, &apps_raw, &managed_pids)
+    };
     let total_vram_gb: f64 = gpus.iter().map(|g| g.total_vram_gb).sum();
     let sys_mem_gb = mem_raw
         .parse::<f64>()
@@ -429,8 +585,17 @@ pub fn probe_ssh_device(
         })
         .unwrap_or(16.0);
     let total_memory_gb = ((total_vram_gb.max(sys_mem_gb)) * 10.0).round() / 10.0;
-    let pool_gb = if total_vram_gb > 0.0 {
-        (total_vram_gb * 10.0).round() / 10.0
+    let pool_gb = if !gpus.is_empty() {
+        let slots: Vec<GpuSlot> = gpus
+            .iter()
+            .map(|g| GpuSlot {
+                index: g.index,
+                total_vram_gb: g.total_vram_gb,
+                free_vram_gb: g.free_vram_gb,
+                in_use_by_external: g.in_use_by_external,
+            })
+            .collect();
+        calc_vram_budget_from_gpus(&slots)
     } else {
         (sys_mem_gb * 0.75 * 10.0).round() / 10.0
     };
@@ -453,12 +618,18 @@ pub fn probe_ssh_device(
         80.0
     };
 
-    let installed_set: std::collections::HashSet<LocalEngine> = eng_raw
+    let has_docker = eng_raw.lines().any(|line| line.trim() == "docker");
+    let mut installed_set: HashSet<LocalEngine> = eng_raw
         .lines()
         .filter_map(LocalEngine::from_str_opt)
         .collect();
+    if has_docker && !gpus.is_empty() {
+        installed_set.insert(LocalEngine::Sglang);
+        installed_set.insert(LocalEngine::Vllm);
+    }
     let engines = [
         LocalEngine::Ollama,
+        LocalEngine::Sglang,
         LocalEngine::Vllm,
         LocalEngine::LlamaCpp,
     ]

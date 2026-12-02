@@ -96,6 +96,7 @@ pub enum ServiceStatus {
 #[serde(rename_all = "camelCase")]
 pub enum DeployStage {
     Preparing,
+    InstallingEngine,
     Downloading,
     Configuring,
     Starting,
@@ -160,6 +161,8 @@ pub struct GpuDescriptorDto {
     pub name: String,
     pub total_vram_gb: f64,
     pub free_vram_gb: f64,
+    #[serde(default)]
+    pub in_use_by_external: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -278,6 +281,12 @@ pub struct LocalServiceDto {
     pub keep_alive: bool,
     pub removable: bool,
     pub supports_anthropic: bool,
+    #[serde(default)]
+    pub is_remote: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_target: Option<String>,
+    #[serde(default)]
+    pub gpu_indices: Vec<u32>,
     pub bound_tools: Vec<ActiveBindingDto>,
 }
 

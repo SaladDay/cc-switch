@@ -5,6 +5,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::num::{NonZeroU16, NonZeroU8};
 
 use super::types::LocalEngine;
+use crate::error::AppError;
 
 pub const MIN_CODING_CONTEXT_TOKENS: u32 = 65_536;
 pub const GIB_BYTES: u64 = 1024 * 1024 * 1024;
@@ -606,4 +607,81 @@ pub fn compute_pareto_frontier_ids<T>(points: &[(String, f64, f64, T)]) -> std::
         }
     }
     frontier
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GpuSlot {
+    pub index: u32,
+    pub total_vram_gb: f64,
+    pub free_vram_gb: f64,
+    pub in_use_by_external: bool,
+}
+
+pub fn calc_vram_budget_from_gpus(gpus: &[GpuSlot]) -> f64 {
+    let sum: f64 = gpus
+        .iter()
+        .filter(|g| !g.in_use_by_external && g.free_vram_gb.is_finite() && g.free_vram_gb >= 1.0)
+        .map(|g| g.free_vram_gb)
+        .sum();
+    (sum * 10.0).round() / 10.0
+}
+
+pub fn select_free_gpus(gpus: &[GpuSlot], required_vram_gb: f64) -> Result<Vec<u32>, AppError> {
+    if !required_vram_gb.is_finite() || required_vram_gb < 0.0 {
+        return Err(AppError::InvalidInput(
+            "Required VRAM must be a finite non-negative number".to_string(),
+        ));
+    }
+
+    let mut eligible: Vec<GpuSlot> = gpus
+        .iter()
+        .copied()
+        .filter(|g| !g.in_use_by_external && g.free_vram_gb.is_finite() && g.free_vram_gb >= 1.0)
+        .collect();
+    eligible.sort_by_key(|g| g.index);
+
+    let total_free: f64 = eligible.iter().map(|g| g.free_vram_gb).sum();
+    if eligible.is_empty() {
+        return Err(AppError::Message(format!(
+            "No free GPUs available to satisfy {required_vram_gb:.1} GB VRAM (all GPUs busy or < 1.0 GB free)"
+        )));
+    }
+
+    if let Some(single) = eligible
+        .iter()
+        .find(|g| g.free_vram_gb + 1e-6 >= required_vram_gb)
+    {
+        return Ok(vec![single.index]);
+    }
+
+    let mut group_sizes: Vec<usize> = [2_usize, 4, 8]
+        .into_iter()
+        .filter(|&n| n <= eligible.len())
+        .collect();
+    if eligible.len() >= 2 && !group_sizes.contains(&eligible.len()) {
+        group_sizes.push(eligible.len());
+    }
+    group_sizes.sort_unstable();
+    group_sizes.dedup();
+
+    for count in group_sizes {
+        let shard = required_vram_gb / (count as f64);
+        let matching: Vec<GpuSlot> = eligible
+            .iter()
+            .copied()
+            .filter(|g| g.free_vram_gb + 1e-6 >= shard)
+            .collect();
+        if matching.len() >= count {
+            let picked: Vec<GpuSlot> = matching.into_iter().take(count).collect();
+            let sum: f64 = picked.iter().map(|g| g.free_vram_gb).sum();
+            if sum + 1e-6 >= required_vram_gb {
+                return Ok(picked.into_iter().map(|g| g.index).collect());
+            }
+        }
+    }
+
+    Err(AppError::Message(format!(
+        "No free GPUs available to satisfy {required_vram_gb:.1} GB VRAM (idle GPUs: {}, total free: {total_free:.1} GB)",
+        eligible.len()
+    )))
 }

@@ -2,13 +2,54 @@ pub mod backend;
 pub mod catalog;
 pub mod discovery;
 pub mod domain;
+pub mod engine_installer;
 pub mod hardware;
 pub mod provider_upsert;
 pub mod runtime;
+pub mod ssh_deploy;
 pub mod types;
 
 #[cfg(test)]
 mod tests;
+
+#[derive(Clone, Debug)]
+pub struct CancellationToken {
+    rx: tokio::sync::watch::Receiver<bool>,
+}
+
+impl CancellationToken {
+    pub fn from_watch(rx: tokio::sync::watch::Receiver<bool>) -> Self {
+        Self { rx }
+    }
+
+    #[cfg(test)]
+    pub fn channel() -> (tokio::sync::watch::Sender<bool>, Self) {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        (tx, Self { rx })
+    }
+
+    pub fn never() -> Self {
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        Self { rx }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.rx.borrow()
+    }
+
+    pub async fn cancelled(&self) {
+        let mut rx = self.rx.clone();
+        if *rx.borrow() {
+            return;
+        }
+        while rx.changed().await.is_ok() {
+            if *rx.borrow() {
+                return;
+            }
+        }
+        std::future::pending::<()>().await;
+    }
+}
 
 use std::sync::Arc;
 use tauri::AppHandle;

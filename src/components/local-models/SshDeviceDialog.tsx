@@ -112,6 +112,7 @@ export function SshDeviceDialog({
               <Input
                 id="ssh-target-input"
                 value={target}
+                disabled={isSaving}
                 onChange={(e) => {
                   probeReqIdRef.current += 1;
                   setTarget(e.target.value);
@@ -124,7 +125,7 @@ export function SshDeviceDialog({
               <Button
                 variant="neutral"
                 size="compact"
-                disabled={!target.trim() || isScanning}
+                disabled={!target.trim() || isScanning || isSaving}
                 onClick={handleProbe}
                 data-testid="ssh-probe-btn"
               >
@@ -136,7 +137,8 @@ export function SshDeviceDialog({
               </Button>
             </div>
             <p className="text-caption text-fg-3">
-              {t("localModels.ssh.targetHint")}
+              {t("localModels.ssh.targetHint")}{" "}
+              {t("localModels.ssh.keyAuthHint")}
             </p>
           </div>
 
@@ -147,6 +149,7 @@ export function SshDeviceDialog({
             <Input
               id="ssh-name-input"
               value={displayName}
+              disabled={isSaving}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder={t("localModels.ssh.namePlaceholder")}
             />
@@ -206,15 +209,27 @@ export function SshDeviceDialog({
 
           {scanned && (
             <div className="space-y-2">
-              <div className="flex items-start gap-2 rounded-control bg-success-soft px-3 py-2 text-caption text-success-text">
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                <div>
-                  <div className="font-medium">{scanned.displayName}</div>
-                  <div className="tabular-nums">
-                    {scanned.memoryPoolGb.toFixed(1)} GB
+              {scanned.gpus.length === 0 ? (
+                <div className="flex items-start gap-2 rounded-control bg-warning-soft px-3 py-2 text-caption text-warning-text">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div className="font-medium">{scanned.displayName}</div>
+                    <div className="tabular-nums">
+                      {scanned.memoryPoolGb.toFixed(1)} GB
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="flex items-start gap-2 rounded-control bg-success-soft px-3 py-2 text-caption text-success-text">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div className="font-medium">{scanned.displayName}</div>
+                    <div className="tabular-nums">
+                      {scanned.memoryPoolGb.toFixed(1)} GB
+                    </div>
+                  </div>
+                </div>
+              )}
               {scanned.runtimeWarning && (
                 <div className="flex items-start gap-2 rounded-control bg-warning-soft px-3 py-2 text-caption text-warning-text">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -247,6 +262,7 @@ export function SshDeviceDialog({
             onClick={() => void handleSave()}
             data-testid="ssh-save-btn"
           >
+            {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {t("localModels.ssh.save")}
           </Button>
         </DialogFooter>

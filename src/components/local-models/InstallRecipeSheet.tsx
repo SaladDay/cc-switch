@@ -192,9 +192,21 @@ export function InstallRecipeSheet({
     !selectedOption.engineInstalled &&
     !isAutoInstallableLocalEngine(selectedOption.engine);
 
-  const disableReason =
-    device && !device.reachable
-      ? (device.errorMessage ?? t("localModels.ssh.unreachableBanner"))
+  const selectedMissingRemoteContainerEngine =
+    selectedOption !== undefined &&
+    isRemoteDevice &&
+    isRemoteContainerEngine(selectedOption.engine) &&
+    !selectedOption.engineInstalled;
+
+  const isUnreachable = Boolean(device && !device.reachable);
+
+  const disableReason = isUnreachable
+    ? null
+    : selectedMissingRemoteContainerEngine
+      ? (device?.runtimeWarning ??
+        t("localModels.install.requiresManualEngineHint", {
+          engine: t(getEngineLabelKey(selectedOption.engine)),
+        }))
       : selectedOption?.fitStatus === "noFit"
         ? t("localModels.install.noFitDisabledHint")
         : selectedRequiresManualEngine && selectedOption
@@ -202,6 +214,8 @@ export function InstallRecipeSheet({
               engine: t(getEngineLabelKey(selectedOption.engine)),
             })
           : null;
+
+  const isDeployBlocked = isUnreachable || Boolean(disableReason);
 
   const toggleTool = (toolId: BindableAppId, checked: boolean) => {
     if (toolId === "gemini") return;
@@ -240,7 +254,7 @@ export function InstallRecipeSheet({
             <div className="text-caption font-medium text-fg-2">
               {t("localModels.install.engineLabel")}
             </div>
-            <div className="space-y-2">
+            <div role="radiogroup" className="space-y-2">
               {model.installOptions.map((opt) => {
                 const active = opt.recipeId === selectedOption?.recipeId;
                 const fitMeta = getFitStatusMeta(opt.fitStatus);
@@ -255,6 +269,8 @@ export function InstallRecipeSheet({
                   <button
                     key={opt.recipeId}
                     type="button"
+                    role="radio"
+                    aria-checked={active}
                     onClick={() => setSelectedRecipeId(opt.recipeId)}
                     className={cn(
                       "flex w-full items-center justify-between gap-3 rounded-panel border px-3.5 py-2.5 text-left transition-colors",
@@ -297,7 +313,7 @@ export function InstallRecipeSheet({
                         {t(getEngineDescKey(opt.engine))}
                       </div>
                       <div className="text-caption tabular-nums text-fg-2">
-                        {opt.quant} ·{" "}
+                        {opt.quant} · {opt.weightGb.toFixed(1)} GB ·{" "}
                         {device
                           ? t("localModels.install.memoryBudget", {
                               needed: neededGb.toFixed(1),
@@ -405,7 +421,7 @@ export function InstallRecipeSheet({
           <Button
             variant="solid"
             size="compact"
-            disabled={isSubmitting || !selectedOption || Boolean(disableReason)}
+            disabled={isSubmitting || !selectedOption || isDeployBlocked}
             data-testid="confirm-deploy-btn"
             onClick={() => {
               if (!selectedOption) return;

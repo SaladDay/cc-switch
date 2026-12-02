@@ -146,6 +146,7 @@ pub fn build_local_provider_payload(
             let mut doc = toml_edit::DocumentMut::new();
             doc.insert("model_provider", toml_edit::value("custom"));
             doc.insert("model", toml_edit::value(model));
+            doc.insert("web_search", toml_edit::value("disabled"));
             doc.insert(
                 "model_context_window",
                 toml_edit::value(effective_ctx.get() as i64),
@@ -222,6 +223,57 @@ fn deterministic_local_provider_id(source_id: &str) -> String {
     format!("local-{slug}")
 }
 
+fn opencode_prev_model_backup_path() -> std::path::PathBuf {
+    crate::config::get_app_config_dir()
+        .join("local")
+        .join("opencode_prev_model.json")
+}
+
+fn save_opencode_prev_model_if_unbacked() {
+    let backup_path = opencode_prev_model_backup_path();
+    let has_valid_backup = std::fs::read_to_string(&backup_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| {
+            v.get("model")
+                .and_then(Value::as_str)
+                .map(|s| !s.is_empty())
+        })
+        .unwrap_or(false);
+    if has_valid_backup {
+        return;
+    }
+    if let Ok(Some(cur)) = crate::opencode_config::get_default_model() {
+        let trimmed = cur.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with("local-") {
+            let _ = super::discovery::atomic_write_json(&backup_path, &json!({ "model": trimmed }));
+        }
+    }
+}
+
+fn restore_opencode_prev_model_if_pointing_to(provider_id: &str) {
+    let prefix = format!("{provider_id}/");
+    let Ok(Some(cur)) = crate::opencode_config::get_default_model() else {
+        return;
+    };
+    if !cur.starts_with(&prefix) {
+        return;
+    }
+    let backup_path = opencode_prev_model_backup_path();
+    let prev = std::fs::read_to_string(&backup_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v.get("model").and_then(Value::as_str).map(str::to_string));
+    if let Some(prev_model) = prev.filter(|m| !m.trim().is_empty()) {
+        if let Err(err) = crate::opencode_config::set_default_model(&prev_model) {
+            log::warn!("[local_models] Failed to restore OpenCode default model: {err}");
+        }
+        let _ = std::fs::remove_file(&backup_path);
+    } else if let Err(err) = crate::opencode_config::clear_default_model() {
+        log::warn!("[local_models] Failed to clear OpenCode default model: {err}");
+    }
+}
+
 async fn upsert_and_activate_app(
     state: &AppState,
     bindable: BindableAppId,
@@ -288,6 +340,9 @@ async fn upsert_and_activate_app(
     };
 
     if is_additive {
+        if bindable == BindableAppId::Opencode {
+            save_opencode_prev_model_if_unbacked();
+        }
         ProviderService::switch(state, app, &provider_id)?;
         if bindable == BindableAppId::Opencode {
             if let Ok(model) = ServedName::parse(&service.served_name) {
@@ -301,7 +356,7 @@ async fn upsert_and_activate_app(
         }
     } else {
         let mode = crate::mode::current::mode_state(&app);
-        let res = if mode.is_proxy() {
+        let res = if mode.is_proxy() && mode.attached {
             if mode.routes_to(&provider_id) {
                 crate::mode::controller::resync_route(state, &app).await
             } else {
@@ -327,7 +382,7 @@ async fn upsert_and_activate_app(
     })
 }
 
-fn is_active_local_row(
+pub(crate) fn is_active_local_row(
     db: &crate::database::Database,
     row: &crate::database::LocalSourceBindingRow,
 ) -> bool {
@@ -462,6 +517,9 @@ pub async fn apply_bindings_for_service(
             LocalBindCapability::Supported { is_additive: true }
         );
         if is_additive {
+            if old_bindable == BindableAppId::Opencode {
+                restore_opencode_prev_model_if_pointing_to(&old.provider_id);
+            }
             ProviderService::remove_from_live_config(state, app, &old.provider_id)?;
         } else if let Some(warn) =
             unbind_proxy_app_from_local_provider(state, &app, &old.provider_id).await?
@@ -497,6 +555,9 @@ pub async fn unbind_and_cleanup_source(
         );
         if is_additive {
             if is_active_local_row(&state.db, &row) {
+                if bindable == BindableAppId::Opencode {
+                    restore_opencode_prev_model_if_pointing_to(&row.provider_id);
+                }
                 if let Err(err) =
                     ProviderService::remove_from_live_config(state, app.clone(), &row.provider_id)
                 {
@@ -534,6 +595,11 @@ pub async fn unbind_and_cleanup_source(
             .unwrap_or(false);
 
         if delete_db_rows && !has_other_non_local_provider {
+            if is_active_local_row(&state.db, &row) && crate::mode::current::is_proxy(&app) {
+                if let Err(err) = crate::mode::controller::exit(state, &app).await {
+                    warnings.push(format!("Failed exiting proxy for {}: {err}", app.as_str()));
+                }
+            }
             if crate::mode::stack::is_member(&app, &row.provider_id).unwrap_or(false) {
                 if let Err(err) =
                     crate::mode::controller::set_stack_member(state, &app, &row.provider_id, false)
@@ -545,11 +611,6 @@ pub async fn unbind_and_cleanup_source(
                         row.provider_id,
                         err.message
                     ));
-                }
-            }
-            if is_active_local_row(&state.db, &row) && crate::mode::current::is_proxy(&app) {
-                if let Err(err) = crate::mode::controller::exit(state, &app).await {
-                    warnings.push(format!("Failed exiting proxy for {}: {err}", app.as_str()));
                 }
             }
             if crate::mode::current::direct_provider(&state.db, &app)
@@ -574,7 +635,12 @@ pub async fn unbind_and_cleanup_source(
             continue;
         }
 
-        if is_active_local_row(&state.db, &row) {
+        let needs_unbind = is_active_local_row(&state.db, &row)
+            || crate::mode::current::direct_provider(&state.db, &app)
+                .ok()
+                .flatten()
+                .is_some_and(|p| p.id == row.provider_id);
+        if needs_unbind {
             match unbind_proxy_app_from_local_provider(state, &app, &row.provider_id).await {
                 Ok(Some(w)) => warnings.push(w),
                 Ok(None) => {}

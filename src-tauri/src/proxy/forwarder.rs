@@ -2052,7 +2052,12 @@ impl RequestForwarder {
             // Mistral 的 Chat 端点对未知字段是 `extra_forbidden`：assistant 历史里带
             // reasoning_content 会整条 422。该字段只是 DeepSeek / Kimi 经第三方网关时的兼容
             // 约定，按端点契约优先于模型名；Claude → Chat 路径用的是同一个判断。
-            let preserve_reasoning_content = !super::providers::is_mistral_api(&base_url);
+            let preserve_reasoning_content = !super::providers::is_mistral_api(&base_url)
+                && provider
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.local_source.as_ref())
+                    .is_none();
             let mut chat_body = super::providers::transform_codex_chat::responses_to_chat_completions_with_reasoning(
                 mapped_body,
                 reasoning_config.as_ref(),

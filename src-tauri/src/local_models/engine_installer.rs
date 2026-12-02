@@ -582,7 +582,7 @@ fn find_llama_server_recursive(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn extract_zip_archive(archive_path: &Path, dest_dir: &Path) -> Result<(), AppError> {
+pub(crate) fn extract_zip_archive(archive_path: &Path, dest_dir: &Path) -> Result<(), AppError> {
     let file = std::fs::File::open(archive_path).map_err(|e| AppError::io(archive_path, e))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| {
         AppError::Message(format!(
@@ -595,6 +595,12 @@ fn extract_zip_archive(archive_path: &Path, dest_dir: &Path) -> Result<(), AppEr
         let mut entry = archive
             .by_index(idx)
             .map_err(|e| AppError::Message(format!("Failed reading zip entry {idx}: {e}")))?;
+        if entry.is_symlink() {
+            return Err(AppError::InvalidInput(format!(
+                "Refusing symlink inside archive '{}'",
+                entry.name()
+            )));
+        }
         let Some(rel_path) = entry.enclosed_name() else {
             return Err(AppError::InvalidInput(format!(
                 "Refusing unsafe path inside archive '{}'",
@@ -615,64 +621,96 @@ fn extract_zip_archive(archive_path: &Path, dest_dir: &Path) -> Result<(), AppEr
         #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(mode));
+            let _ =
+                std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(mode & 0o777));
+        }
+    }
+    Ok(())
+}
+
+fn validated_tar_rel_path(raw: &Path) -> Result<PathBuf, AppError> {
+    if raw.is_absolute()
+        || raw.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(AppError::InvalidInput(format!(
+            "Refusing unsafe tar archive entry '{}'",
+            raw.display()
+        )));
+    }
+    Ok(raw.to_path_buf())
+}
+
+pub(crate) fn extract_tar_gz_archive_blocking(
+    archive_path: &Path,
+    dest_dir: &Path,
+) -> Result<(), AppError> {
+    let file = std::fs::File::open(archive_path).map_err(|e| AppError::io(archive_path, e))?;
+    let decoder = flate2::read::GzDecoder::new(file);
+    let mut archive = tar::Archive::new(decoder);
+    let entries = archive.entries().map_err(|e| {
+        AppError::Message(format!(
+            "Failed reading tar.gz archive '{}': {e}",
+            archive_path.display()
+        ))
+    })?;
+
+    for entry_res in entries {
+        let mut entry = entry_res.map_err(|e| {
+            AppError::Message(format!(
+                "Failed reading entry in tar.gz archive '{}': {e}",
+                archive_path.display()
+            ))
+        })?;
+        let entry_type = entry.header().entry_type();
+        let entry_path = entry.path().map_err(|e| {
+            AppError::Message(format!(
+                "Invalid path in tar.gz archive '{}': {e}",
+                archive_path.display()
+            ))
+        })?;
+        let rel_path = validated_tar_rel_path(&entry_path)?;
+        if entry_type.is_symlink() || entry_type.is_hard_link() {
+            return Err(AppError::InvalidInput(format!(
+                "Refusing link entry inside tar.gz archive '{}'",
+                rel_path.display()
+            )));
+        }
+        if entry_type.is_dir() {
+            let out_dir = dest_dir.join(&rel_path);
+            std::fs::create_dir_all(&out_dir).map_err(|e| AppError::io(&out_dir, e))?;
+            continue;
+        }
+        if !entry_type.is_file() {
+            continue;
+        }
+        let out_path = dest_dir.join(&rel_path);
+        if let Some(parent) = out_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        }
+        let mut outfile =
+            std::fs::File::create(&out_path).map_err(|e| AppError::io(&out_path, e))?;
+        std::io::copy(&mut entry, &mut outfile).map_err(|e| AppError::io(&out_path, e))?;
+        #[cfg(unix)]
+        if let Ok(mode) = entry.header().mode() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ =
+                std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(mode & 0o777));
         }
     }
     Ok(())
 }
 
 async fn extract_tar_gz_archive(archive_path: &Path, dest_dir: &Path) -> Result<(), AppError> {
-    let list_out = tokio::process::Command::new("tar")
-        .args(["-tzf"])
-        .arg(archive_path)
-        .output()
+    let ap = archive_path.to_path_buf();
+    let dest = dest_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || extract_tar_gz_archive_blocking(&ap, &dest))
         .await
-        .map_err(|e| AppError::Message(format!("Failed inspecting tar archive: {e}")))?;
-    if !list_out.status.success() {
-        let err = String::from_utf8_lossy(&list_out.stderr);
-        return Err(AppError::Message(format!(
-            "Failed listing tar.gz archive '{}': {}",
-            archive_path.display(),
-            truncate_tail_utf8(err.trim(), 400)
-        )));
-    }
-    for line in String::from_utf8_lossy(&list_out.stdout).lines() {
-        let clean = line.trim();
-        if clean.is_empty() {
-            continue;
-        }
-        let p = Path::new(clean);
-        if p.is_absolute()
-            || p.components().any(|c| {
-                matches!(
-                    c,
-                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
-                )
-            })
-        {
-            return Err(AppError::InvalidInput(format!(
-                "Refusing unsafe tar archive entry '{clean}'"
-            )));
-        }
-    }
-
-    let extract_out = tokio::process::Command::new("tar")
-        .args(["-xzf"])
-        .arg(archive_path)
-        .arg("-C")
-        .arg(dest_dir)
-        .output()
-        .await
-        .map_err(|e| AppError::Message(format!("Failed extracting tar archive: {e}")))?;
-    if !extract_out.status.success() {
-        let err = String::from_utf8_lossy(&extract_out.stderr);
-        return Err(AppError::Message(format!(
-            "Failed extracting tar.gz archive '{}': {}",
-            archive_path.display(),
-            truncate_tail_utf8(err.trim(), 400)
-        )));
-    }
-    Ok(())
+        .map_err(|e| AppError::Message(format!("Tar extract join failed: {e}")))?
 }
 
 pub(crate) async fn sha256_file_hex_cancellable<F>(
@@ -934,9 +972,14 @@ fn smoke_test_llama_server(exe_path: &Path) -> Result<(), AppError> {
     if !out.status.success() {
         #[cfg(windows)]
         if out.status.code() == Some(-1073741515_i32) {
-            return Err(AppError::Message(
-                "llama-server failed to start due to missing DLL dependencies (0xC0000135); install Microsoft Visual C++ Redistributable (x64)".to_string(),
-            ));
+            let arch_label = if cfg!(target_arch = "aarch64") {
+                "ARM64"
+            } else {
+                "x64"
+            };
+            return Err(AppError::Message(format!(
+                "llama-server failed to start due to missing DLL dependencies (0xC0000135); install Microsoft Visual C++ Redistributable ({arch_label}) or Vulkan Runtime"
+            )));
         }
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(AppError::Message(format!(
@@ -1094,7 +1137,7 @@ where
         if let Err(err) = smoke_res {
             log::warn!("[local_models] llama-server {variant_name} smoke check failed: {err}");
             let _ = tokio::fs::remove_dir_all(&staging_dir).await;
-            if err.to_string().contains("0xC0000135") {
+            if err.to_string().contains("0xC0000135") && !attempt_gpu {
                 return Err(err);
             }
             last_variant_err = Some(err);
@@ -1283,10 +1326,13 @@ where
             let exe = if let Some(existing) = managed_llama_server_path() {
                 existing
             } else {
+                let has_gpu = tokio::task::spawn_blocking(local_has_gpu_accel)
+                    .await
+                    .unwrap_or(false);
                 ensure_portable_llama_server(
                     current_os_family(),
                     std::env::consts::ARCH,
-                    local_has_gpu_accel(),
+                    has_gpu,
                     None,
                     cancel,
                     &mut on_progress,

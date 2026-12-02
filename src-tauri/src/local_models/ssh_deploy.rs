@@ -27,6 +27,8 @@ pub struct RemoteDockerLaunchSpec {
     pub container_name: String,
     pub remote_port: Option<u16>,
     pub context_tokens: u32,
+    pub native_max_tokens: Option<u32>,
+    pub extension_method: Option<String>,
     pub gpu_indices: Vec<u32>,
     pub gpu_uuids: Vec<String>,
     pub hf_cache_host_dir: Option<String>,
@@ -260,9 +262,21 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
             "-e".to_string(),
             "HOME=/tmp".to_string(),
             "-e".to_string(),
+            "USER=ccs".to_string(),
+            "-e".to_string(),
+            "LOGNAME=ccs".to_string(),
+            "-e".to_string(),
             "XDG_CACHE_HOME=/tmp/xdg".to_string(),
             "-e".to_string(),
             "TRITON_CACHE_DIR=/tmp/triton".to_string(),
+            "-e".to_string(),
+            "TORCHINDUCTOR_CACHE_DIR=/tmp/inductor".to_string(),
+            "-e".to_string(),
+            "FLASHINFER_WORKSPACE_BASE=/tmp/flashinfer".to_string(),
+            "-e".to_string(),
+            "VLLM_CACHE_ROOT=/tmp/vllm".to_string(),
+            "-e".to_string(),
+            "NUMBA_CACHE_DIR=/tmp/numba".to_string(),
         ]);
     }
 
@@ -312,6 +326,27 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
         args.push(format!("HF_TOKEN={token}"));
     }
 
+    let yarn_override = spec.native_max_tokens.and_then(|orig| {
+        if orig > 0
+            && spec.context_tokens > orig
+            && spec
+                .extension_method
+                .as_deref()
+                .is_some_and(|m| m.eq_ignore_ascii_case("yarn"))
+        {
+            let factor = ((spec.context_tokens as f64) / (orig as f64))
+                .ceil()
+                .max(2.0);
+            Some((orig, factor))
+        } else {
+            None
+        }
+    });
+    if spec.engine == LocalEngine::Vllm && yarn_override.is_some() {
+        args.push("-e".to_string());
+        args.push("VLLM_ALLOW_LONG_MAX_MODEL_LEN=1".to_string());
+    }
+
     let image = resolve_docker_image(
         spec.engine,
         spec.launch_template.as_ref(),
@@ -353,6 +388,26 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
                 args.push("--tp".to_string());
                 args.push(tp.to_string());
             }
+            if let Some((orig, factor)) = yarn_override {
+                let has_override = spec.launch_template.as_ref().is_some_and(|lt| {
+                    lt.extra_args
+                        .iter()
+                        .any(|a| a.trim() == "--json-model-override-args")
+                });
+                if !has_override {
+                    args.push("--json-model-override-args".to_string());
+                    args.push(
+                        serde_json::json!({
+                            "rope_scaling": {
+                                "rope_type": "yarn",
+                                "factor": factor,
+                                "original_max_position_embeddings": orig
+                            }
+                        })
+                        .to_string(),
+                    );
+                }
+            }
             if let Some(lt) = &spec.launch_template {
                 if let Some(parser) = clean_safe_value(lt.tool_call_parser.as_deref()) {
                     args.push("--tool-call-parser".to_string());
@@ -388,6 +443,23 @@ pub fn build_docker_run_args(spec: &RemoteDockerLaunchSpec) -> Result<Vec<String
             if tp > 1 {
                 args.push("--tensor-parallel-size".to_string());
                 args.push(tp.to_string());
+            }
+            if let Some((orig, factor)) = yarn_override {
+                let has_rope = spec
+                    .launch_template
+                    .as_ref()
+                    .is_some_and(|lt| lt.extra_args.iter().any(|a| a.trim() == "--rope-scaling"));
+                if !has_rope {
+                    args.push("--rope-scaling".to_string());
+                    args.push(
+                        serde_json::json!({
+                            "rope_type": "yarn",
+                            "factor": factor,
+                            "original_max_position_embeddings": orig
+                        })
+                        .to_string(),
+                    );
+                }
             }
             if let Some(lt) = &spec.launch_template {
                 if let Some(parser) = clean_safe_value(lt.tool_call_parser.as_deref()) {
@@ -540,8 +612,10 @@ async fn run_ssh_command(
     };
     let final_stderr = if status.success() {
         stderr
-    } else {
+    } else if status.code() == Some(255) {
         classify_ssh_error(&stderr, ssh_target)
+    } else {
+        stderr
     };
 
     Ok((status.success(), stdout, final_stderr))
@@ -771,10 +845,14 @@ where
         None => String::new(),
     };
     if !status.success() {
-        let classified = classify_ssh_error(stderr.trim(), ssh_target);
+        let msg = if status.code() == Some(255) {
+            classify_ssh_error(stderr.trim(), ssh_target)
+        } else {
+            stderr.trim().to_string()
+        };
         return Err(AppError::Message(format!(
             "Failed to pull Docker image '{image}' on {clean_target}: {}",
-            truncate_tail_utf8(&classified, 500)
+            truncate_tail_utf8(&msg, 500)
         )));
     }
     Ok(())
@@ -967,9 +1045,11 @@ pub async fn open_ssh_tunnel_with_options(
         .spawn()
         .map_err(|e| AppError::Message(classify_ssh_error(&e.to_string(), ssh_target)))?;
 
-    for _ in 0..50 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    while tokio::time::Instant::now() < deadline {
         if cancel.is_cancelled() {
             let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(2), Box::into_pin(child.wait())).await;
             return Err(AppError::Message("Deploy cancelled by user".to_string()));
         }
         if let Ok(Some(status)) = child.try_wait() {
@@ -994,6 +1074,7 @@ pub async fn open_ssh_tunnel_with_options(
         tokio::select! {
             _ = cancel.cancelled() => {
                 let _ = child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(2), Box::into_pin(child.wait())).await;
                 return Err(AppError::Message("Deploy cancelled by user".to_string()));
             }
             _ = tokio::time::sleep(Duration::from_millis(150)) => {}
@@ -1001,9 +1082,15 @@ pub async fn open_ssh_tunnel_with_options(
     }
 
     let _ = child.start_kill();
-    Err(AppError::Message(format!(
-        "Timed out waiting for SSH loopback tunnel on 127.0.0.1:{local_port}"
-    )))
+    let _ = tokio::time::timeout(Duration::from_secs(2), Box::into_pin(child.wait())).await;
+    let raw = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let classified = classify_ssh_error(raw.trim(), ssh_target);
+    let detail = truncate_tail_utf8(&classified, 500);
+    Err(AppError::Message(if detail.is_empty() {
+        format!("Timed out waiting for SSH loopback tunnel on 127.0.0.1:{local_port}")
+    } else {
+        format!("Timed out waiting for SSH loopback tunnel on 127.0.0.1:{local_port}: {detail}")
+    }))
 }
 
 #[cfg(test)]

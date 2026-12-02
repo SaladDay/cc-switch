@@ -7,12 +7,15 @@ import {
   Loader2,
   Play,
 } from "lucide-react";
+import type { AppId } from "@/lib/api";
 import type {
   BindableAppId,
   DeployProgressEvent,
   DeployStage,
+  LocalEngine,
   LocalServiceTestResult,
 } from "@/lib/api/localModels";
+import { classifyLocalModelError } from "@/lib/localModels/errorGuidance";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,6 +26,27 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+
+function getEngineLabelKey(engine: LocalEngine) {
+  switch (engine) {
+    case "ollama":
+      return "localModels.engine.ollama" as const;
+    case "mlx":
+      return "localModels.engine.mlx" as const;
+    case "llama_cpp":
+      return "localModels.engine.llama_cpp" as const;
+    case "lm_studio":
+      return "localModels.engine.lm_studio" as const;
+    case "vllm":
+      return "localModels.engine.vllm" as const;
+    case "sglang":
+      return "localModels.engine.sglang" as const;
+    default: {
+      const _exhaustive: never = engine;
+      return _exhaustive;
+    }
+  }
+}
 
 function getStageLabelKey(stage: DeployStage) {
   switch (stage) {
@@ -82,10 +106,14 @@ interface DeployProgressSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   progress: DeployProgressEvent | null;
+  modelDisplayName?: string;
+  isCancelling?: boolean;
+  isRetrying?: boolean;
   onCancelDeploy: (jobId: string) => void;
   onBindAfterReady: (sourceId: string) => void;
   onRetryDeploy?: () => void;
   onViewMyModels?: () => void;
+  onNavigateToApp?: (app: AppId) => void;
   onTestService?: (sourceId: string) => Promise<LocalServiceTestResult>;
 }
 
@@ -93,10 +121,14 @@ export function DeployProgressSheet({
   open,
   onOpenChange,
   progress,
+  modelDisplayName,
+  isCancelling = false,
+  isRetrying = false,
   onCancelDeploy,
   onBindAfterReady,
   onRetryDeploy,
   onViewMyModels,
+  onNavigateToApp,
   onTestService,
 }: DeployProgressSheetProps) {
   const { t } = useTranslation();
@@ -118,14 +150,15 @@ export function DeployProgressSheet({
 
   if (!progress) return null;
 
-  const isFailed =
-    progress.stage === "failed" || progress.stage === "cancelled";
+  const isFailed = progress.stage === "failed";
+  const isCancelled = progress.stage === "cancelled";
+  const isStopped = isFailed || isCancelled;
   const isReady = progress.stage === "ready";
   const currentIdx = PROGRESS_STAGES.findIndex((id) => id === progress.stage);
-  if (!isFailed && !isReady && currentIdx >= 0) {
+  if (!isStopped && !isReady && currentIdx >= 0) {
     lastStageRef.current = { jobId: progress.jobId, idx: currentIdx };
   }
-  const stoppedIdx = isFailed
+  const stoppedIdx = isStopped
     ? lastStageRef.current?.jobId === progress.jobId
       ? lastStageRef.current.idx
       : inferStageIndexFromPct(progress.progressPct)
@@ -154,6 +187,11 @@ export function DeployProgressSheet({
     progress.message && progress.message !== stageTitle
       ? progress.message
       : null;
+  const boundTools = progress.boundTools ?? [];
+  const classifiedError =
+    isFailed && progress.error
+      ? classifyLocalModelError(progress.error, t)
+      : null;
 
   const handleRunTest = async () => {
     if (!onTestService) return;
@@ -181,7 +219,19 @@ export function DeployProgressSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent closeLabel={t("common.close")} className="flex flex-col">
         <SheetHeader>
-          <SheetTitle>{t("localModels.deploy.title")}</SheetTitle>
+          <SheetTitle>
+            {isReady
+              ? t("localModels.deploy.readyTitle")
+              : t("localModels.deploy.title")}
+          </SheetTitle>
+          <div className="flex flex-wrap items-center gap-2 text-caption text-fg-2">
+            <span className="font-medium text-fg-1">
+              {modelDisplayName ?? progress.modelId}
+            </span>
+            <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-2">
+              {t(getEngineLabelKey(progress.engine))}
+            </span>
+          </div>
         </SheetHeader>
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4">
@@ -199,7 +249,13 @@ export function DeployProgressSheet({
               <div
                 className={cn(
                   "h-full transition-all duration-200",
-                  isFailed ? "bg-danger" : isReady ? "bg-success" : "bg-action",
+                  isFailed
+                    ? "bg-danger"
+                    : isCancelled
+                      ? "bg-fg-3"
+                      : isReady
+                        ? "bg-success"
+                        : "bg-action",
                 )}
                 style={{ width: `${pct}%` }}
               />
@@ -210,10 +266,11 @@ export function DeployProgressSheet({
             {PROGRESS_STAGES.map((stageId, idx) => {
               const done =
                 isReady ||
-                (!isFailed && currentIdx >= 0 && idx < currentIdx) ||
-                (isFailed && idx < stoppedIdx);
+                (!isStopped && currentIdx >= 0 && idx < currentIdx) ||
+                (isStopped && idx < stoppedIdx);
               const failedHere = isFailed && idx === stoppedIdx;
-              const active = !isReady && !isFailed && idx === currentIdx;
+              const cancelledHere = isCancelled && idx === stoppedIdx;
+              const active = !isReady && !isStopped && idx === currentIdx;
               return (
                 <div
                   key={stageId}
@@ -221,15 +278,19 @@ export function DeployProgressSheet({
                     "flex items-center gap-2.5 text-body",
                     failedHere
                       ? "font-medium text-danger-text"
-                      : done || active
-                        ? "text-fg-1"
-                        : "text-fg-3",
+                      : cancelledHere
+                        ? "font-medium text-fg-2"
+                        : done || active
+                          ? "text-fg-1"
+                          : "text-fg-3",
                   )}
                 >
                   {done ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-success-text" />
                   ) : failedHere ? (
                     <AlertCircle className="h-4 w-4 shrink-0 text-danger-text" />
+                  ) : cancelledHere ? (
+                    <span className="h-4 w-4 shrink-0 rounded-full border-2 border-fg-3" />
                   ) : active ? (
                     <Loader2 className="h-4 w-4 shrink-0 animate-spin text-action-text" />
                   ) : (
@@ -241,21 +302,42 @@ export function DeployProgressSheet({
             })}
           </div>
 
-          {isReady && progress.boundTools && progress.boundTools.length > 0 && (
-            <div className="rounded-panel border border-border bg-subtle/40 px-3.5 py-2.5 text-caption">
-              <div className="mb-1.5 font-medium text-fg-1">
-                {t("localModels.deploy.autoBoundLabel")}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {progress.boundTools.map((toolId) => (
-                  <span
-                    key={toolId}
-                    className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success-text"
-                  >
-                    {TOOL_LABELS[toolId]}
-                  </span>
-                ))}
-              </div>
+          {isReady && (
+            <div className="space-y-2 rounded-panel border border-border bg-subtle/40 px-3.5 py-2.5 text-caption">
+              {boundTools.length > 0 && (
+                <>
+                  <div className="font-medium text-fg-1">
+                    {t("localModels.deploy.autoBoundLabel")}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {boundTools.map((toolId) =>
+                      onNavigateToApp ? (
+                        <button
+                          key={toolId}
+                          type="button"
+                          onClick={() => {
+                            onOpenChange(false);
+                            onNavigateToApp(toolId);
+                          }}
+                          className="rounded-full border border-border bg-success-soft px-2.5 py-0.5 text-[11px] font-medium text-success-text transition-colors hover:border-border-strong"
+                        >
+                          {TOOL_LABELS[toolId]}
+                        </button>
+                      ) : (
+                        <span
+                          key={toolId}
+                          className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success-text"
+                        >
+                          {TOOL_LABELS[toolId]}
+                        </span>
+                      ),
+                    )}
+                  </div>
+                </>
+              )}
+              <p className="text-fg-2">
+                {t("localModels.deploy.readyNextStep")}
+              </p>
             </div>
           )}
 
@@ -300,25 +382,57 @@ export function DeployProgressSheet({
             </div>
           )}
 
-          {progress.error && (
-            <div className="flex items-start gap-2 rounded-panel bg-danger-soft px-3.5 py-2.5 text-caption text-danger-text">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span className="break-words">{progress.error}</span>
+          {isCancelled && (
+            <div
+              data-testid="deploy-cancelled-notice"
+              className="rounded-panel border border-border bg-subtle px-3.5 py-2.5 text-caption text-fg-2"
+            >
+              {t("localModels.deploy.cancelledNotice")}
+            </div>
+          )}
+
+          {isFailed && classifiedError && (
+            <div
+              data-testid="deploy-error-guidance"
+              className="space-y-2 rounded-panel bg-danger-soft px-3.5 py-2.5 text-caption text-danger-text"
+            >
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="min-w-0 space-y-1">
+                  <div className="font-medium">{classifiedError.title}</div>
+                  <div className="text-fg-1">{classifiedError.hint}</div>
+                </div>
+              </div>
+              {classifiedError.rawDetail && (
+                <details className="text-[11px] text-fg-2">
+                  <summary className="cursor-pointer select-none font-medium text-danger-text">
+                    {t("localModels.errorGuide.technicalDetails")}
+                  </summary>
+                  <div className="mt-1 break-words font-mono">
+                    {classifiedError.rawDetail}
+                  </div>
+                </details>
+              )}
             </div>
           )}
         </div>
 
         <SheetFooter className="flex-wrap justify-between gap-2">
-          {!isReady && !isFailed && (
+          {!isReady && !isStopped && (
             <Button
               variant="neutral"
               size="compact"
+              disabled={isCancelling}
               onClick={() => onCancelDeploy(progress.jobId)}
+              data-testid="cancel-deploy-btn"
             >
-              {t("localModels.deploy.cancel")}
+              {isCancelling && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {isCancelling
+                ? t("localModels.deploy.cancelling")
+                : t("localModels.deploy.cancel")}
             </Button>
           )}
-          {isFailed && (
+          {isStopped && (
             <>
               <Button
                 variant="neutral"
@@ -331,9 +445,13 @@ export function DeployProgressSheet({
                 <Button
                   variant="solid"
                   size="compact"
+                  disabled={isRetrying}
                   onClick={onRetryDeploy}
                   data-testid="retry-deploy-btn"
                 >
+                  {isRetrying && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
                   {t("localModels.deploy.retry")}
                 </Button>
               )}
@@ -359,8 +477,9 @@ export function DeployProgressSheet({
                   </Button>
                 )}
                 <Button
-                  variant="neutral"
+                  variant={boundTools.length === 0 ? "solid" : "neutral"}
                   size="compact"
+                  data-testid="deploy-bind-tools-btn"
                   onClick={() => {
                     onOpenChange(false);
                     onBindAfterReady(progress.sourceId);
@@ -370,7 +489,7 @@ export function DeployProgressSheet({
                 </Button>
               </div>
               <Button
-                variant="solid"
+                variant={boundTools.length === 0 ? "neutral" : "solid"}
                 size="compact"
                 onClick={() => {
                   onOpenChange(false);

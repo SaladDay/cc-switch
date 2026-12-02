@@ -44,7 +44,7 @@ export function ParetoLegend() {
       <span className="inline-flex items-center gap-1.5">
         <span
           aria-hidden="true"
-          className="inline-block h-2 w-2 rounded-full border border-fg-3"
+          className="inline-block w-3.5 border-t border-dashed border-fg-3"
         />
         {t("localModels.pareto.baselineLegend")}
       </span>
@@ -116,12 +116,15 @@ export function ParetoChart({
         b.codingScore - a.codingScore,
     );
 
+    const recText = t("localModels.recommended");
+    const recExtraWidth = ` · ${recText}`.length * 7.2 + 8;
+
     for (const pt of ordered) {
       const cx = toX(pt.speedTokS);
       const cy = toY(pt.codingScore);
       const labelW = Math.max(
         48,
-        pt.displayName.length * 7.2 + (pt.isSweetSpot ? 44 : 0),
+        pt.displayName.length * 7.2 + (pt.isSweetSpot ? recExtraWidth : 0),
       );
       const labelH = 14;
       const nearRight = cx > SVG_W - PAD.right - 120;
@@ -147,6 +150,32 @@ export function ParetoChart({
             { x: cx - 8, y: cy + 4, anchor: "end" },
           ];
 
+      const clampCand = (cand: {
+        x: number;
+        y: number;
+        anchor: "start" | "middle" | "end";
+      }) => {
+        const minX =
+          cand.anchor === "start"
+            ? PAD.left
+            : cand.anchor === "end"
+              ? PAD.left + labelW
+              : PAD.left + labelW / 2;
+        const maxX =
+          cand.anchor === "start"
+            ? SVG_W - PAD.right - labelW
+            : cand.anchor === "end"
+              ? SVG_W - PAD.right
+              : SVG_W - PAD.right - labelW / 2;
+        const clampedX =
+          minX <= maxX ? Math.max(minX, Math.min(maxX, cand.x)) : cand.x;
+        const clampedY = Math.max(
+          PAD.top + labelH,
+          Math.min(SVG_H - PAD.bottom - 3, cand.y),
+        );
+        return { x: clampedX, y: clampedY, anchor: cand.anchor };
+      };
+
       const boxOf = (cand: {
         x: number;
         y: number;
@@ -166,8 +195,8 @@ export function ParetoChart({
         };
       };
 
-      let chosen = candidates[0];
-      let chosenBox = boxOf(candidates[0]);
+      let chosen = clampCand(candidates[0]);
+      let chosenBox = boxOf(chosen);
 
       for (const cand of candidates) {
         const box = boxOf(cand);
@@ -198,7 +227,7 @@ export function ParetoChart({
       placements.set(pt.modelId, chosen);
     }
     return placements;
-  }, [geometry]);
+  }, [geometry, t]);
 
   if (geometry.points.length === 0) {
     if (hideEmpty) return null;
@@ -268,11 +297,15 @@ export function ParetoChart({
         key={pt.modelId}
         role="button"
         tabIndex={0}
-        aria-label={pt.displayName}
+        aria-label={t("localModels.pareto.pointAriaLabel", {
+          name: pt.displayName,
+          score: pt.codingScore.toFixed(1),
+          speed: Math.round(pt.speedTokS),
+        })}
         data-testid={`pareto-point-${pt.modelId}`}
         data-hovered={isHovered ? "true" : "false"}
         data-dimmed={isDimmed ? "true" : "false"}
-        className="cursor-pointer transition-opacity duration-150 focus:outline-none"
+        className="cursor-pointer transition-opacity duration-150 focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--action-bg)]"
         style={{ opacity: isDimmed ? 0.3 : 1 }}
         onMouseEnter={() => onHoverModel(pt.modelId)}
         onMouseLeave={() => onHoverModel(null)}
@@ -445,7 +478,7 @@ export function ParetoChart({
                   strokeDasharray="3 3"
                 />
                 <text
-                  x={baselineRightX - 14}
+                  x={baselineRightX}
                   y={baselineY + 3.5}
                   textAnchor="end"
                   fill="var(--text-3)"
@@ -453,14 +486,6 @@ export function ParetoChart({
                 >
                   {anchor.label}
                 </text>
-                <circle
-                  cx={baselineRightX - 4}
-                  cy={baselineY}
-                  r={3.25}
-                  fill="var(--bg-card)"
-                  stroke="var(--text-3)"
-                  strokeWidth={1.5}
-                />
               </g>
             );
           })}

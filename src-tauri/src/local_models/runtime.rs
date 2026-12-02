@@ -13,9 +13,9 @@ use tokio::sync::{watch, Mutex};
 
 use super::catalog::{find_recipe, CATALOG};
 use super::discovery::{
-    build_no_proxy_client, discover_services, load_persisted_services, probe_ollama,
-    remove_persisted_service, update_persisted_services, upsert_persisted_service,
-    PersistedServiceRecord,
+    build_no_proxy_client, discover_services, load_persisted_services, ollama_tag_matches,
+    probe_ollama, probe_openai_compat, remove_persisted_service, update_persisted_services,
+    upsert_persisted_service, PersistedServiceRecord,
 };
 use super::domain::{
     estimate_vram, select_free_gpus_for_tp_budget, ContextTokens, EngineRuntimeClass, GpuSlot,
@@ -26,10 +26,11 @@ use super::engine_installer::{
 };
 use super::gguf_downloader::download_gguf_recipe;
 use super::hardware::{
-    load_nodes_state, probe_local_device, probe_ssh_device_snapshot, resolve_binary_path,
+    load_nodes_state, probe_local_device, probe_ssh_device_snapshot_async, resolve_binary_path,
 };
 use super::provider_upsert::{
-    apply_bindings_for_service, sync_bound_provider_endpoints, unbind_and_cleanup_source,
+    apply_bindings_for_service, is_active_local_row, sync_bound_provider_endpoints,
+    unbind_and_cleanup_source,
 };
 use super::ssh_deploy::{
     check_remote_disk_space, container_name_for_source, container_port_for_engine,
@@ -799,9 +800,12 @@ impl LocalRuntimeManager {
                 let log_path = service_log_path(&ctx.source_id);
                 if let Err(err) = self
                     .wait_for_local_openai_health_stall_aware(
-                        Some(&ctx.source_id),
-                        Some(&log_path),
-                        &endpoint_url,
+                        &OpenAiHealthTarget {
+                            source_id: Some(&ctx.source_id),
+                            log_path: Some(&log_path),
+                            endpoint_url: &endpoint_url,
+                            expected_model: Some(&ctx.recipe.artifact.repo),
+                        },
                         &mut ctx.cancel_rx,
                         Duration::from_secs(1800),
                         Duration::from_secs(240),
@@ -870,12 +874,8 @@ impl LocalRuntimeManager {
             Some(10.0),
             Some("Probing remote GPU availability"),
         );
-        let probe_target = ssh_target.clone();
-        let snapshot = tokio::task::spawn_blocking(move || {
-            probe_ssh_device_snapshot(&dev_id, &probe_target, Some(&ssh_display))
-        })
-        .await
-        .map_err(|e| AppError::Message(format!("Remote GPU probe task failed: {e}")))??;
+        let snapshot =
+            probe_ssh_device_snapshot_async(&dev_id, &ssh_target, Some(&ssh_display)).await?;
         let remote_dev = snapshot.device;
 
         if remote_dev.gpus.is_empty() {
@@ -984,7 +984,7 @@ impl LocalRuntimeManager {
             snapshot.docker_root_dir.as_deref(),
             hf_cache_host_dir.as_deref(),
             !has_image,
-            ctx.recipe.artifact.weight_gb,
+            ctx.recipe.artifact.disk_download_gb(),
         )
         .await?;
 
@@ -1022,6 +1022,9 @@ impl LocalRuntimeManager {
             container_name: container_name.clone(),
             remote_port: None,
             context_tokens: ctx.target_ctx,
+            native_max_tokens: Some(ctx.model.context.native_max_tokens),
+            extension_method: (!ctx.model.context.extension_method.trim().is_empty())
+                .then(|| ctx.model.context.extension_method.clone()),
             gpu_indices: gpu_indices.clone(),
             gpu_uuids,
             hf_cache_host_dir: hf_cache_host_dir.clone(),
@@ -1068,7 +1071,12 @@ impl LocalRuntimeManager {
 
         if let Err(err) = self
             .wait_for_remote_openai_health(
-                &endpoint_url,
+                &OpenAiHealthTarget {
+                    source_id: Some(&ctx.source_id),
+                    log_path: None,
+                    endpoint_url: &endpoint_url,
+                    expected_model: Some(&ctx.recipe.artifact.repo),
+                },
                 &ssh_target,
                 &container_name,
                 hf_cache_host_dir.as_deref(),
@@ -1130,7 +1138,7 @@ async fn terminate_running_child(mut running: RunningChild) {
 }
 
 fn service_log_path(source_id: &str) -> PathBuf {
-    let mut slug: String = source_id
+    let mut full_slug: String = source_id
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
@@ -1140,10 +1148,17 @@ fn service_log_path(source_id: &str) -> PathBuf {
             }
         })
         .collect();
-    if slug.len() > 64 {
-        slug.truncate(64);
+    if full_slug.len() > 64 {
+        let mut hash: u32 = 0x811c_9dc5;
+        for b in source_id.as_bytes() {
+            hash ^= u32::from(*b);
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+        full_slug.truncate(55);
+        let prefix = full_slug.trim_end_matches('_');
+        full_slug = format!("{prefix}_{hash:08x}");
     }
-    let trimmed = slug.trim_matches(|c| c == '_' || c == '.');
+    let trimmed = full_slug.trim_matches(|c| c == '_' || c == '.');
     let name = if trimmed.is_empty() {
         "service"
     } else {
@@ -1162,8 +1177,25 @@ fn default_llama_use_gpu() -> bool {
     !matches!(managed_llama_variant().as_deref(), Some("cpu"))
 }
 
-async fn pid_matches_markers(pid: u32, expected_markers: &[&str]) -> bool {
-    if expected_markers.is_empty() {
+fn pid_markers_for_record(rec: &PersistedServiceRecord) -> (Vec<&'static str>, Vec<String>) {
+    let mut arg_markers = Vec::new();
+    if let Ok(port) = super::domain::LoopbackUrl::parse(&rec.endpoint_url).map(|u| u.port().get()) {
+        arg_markers.push(port.to_string());
+    }
+    let engine_markers = if rec.is_remote {
+        vec!["ssh"]
+    } else {
+        match rec.engine {
+            LocalEngine::LlamaCpp => vec!["llama-server"],
+            LocalEngine::Mlx => vec!["mlx_lm", "python"],
+            _ => vec!["llama-server", "mlx_lm", "python", "ssh"],
+        }
+    };
+    (engine_markers, arg_markers)
+}
+
+async fn pid_matches_markers(pid: u32, engine_markers: &[&str], arg_markers: &[String]) -> bool {
+    if engine_markers.is_empty() {
         return true;
     }
     #[cfg(unix)]
@@ -1180,9 +1212,14 @@ async fn pid_matches_markers(pid: u32, expected_markers: &[&str]) -> bool {
             return false;
         }
         let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
-        expected_markers
+        let engine_ok = engine_markers
             .iter()
-            .any(|m| text.contains(&m.to_ascii_lowercase()))
+            .any(|m| text.contains(&m.to_ascii_lowercase()));
+        let arg_ok = arg_markers.is_empty()
+            || arg_markers
+                .iter()
+                .any(|m| text.contains(&m.to_ascii_lowercase()));
+        engine_ok && arg_ok
     }
     #[cfg(windows)]
     {
@@ -1191,6 +1228,7 @@ async fn pid_matches_markers(pid: u32, expected_markers: &[&str]) -> bool {
             OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
         };
 
+        let _ = arg_markers;
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if handle.is_null() {
             return false;
@@ -1203,20 +1241,23 @@ async fn pid_matches_markers(pid: u32, expected_markers: &[&str]) -> bool {
             return false;
         }
         let exe_path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
-        expected_markers
+        engine_markers
             .iter()
             .any(|m| exe_path.contains(&m.to_ascii_lowercase()))
     }
 }
 
-async fn terminate_detached_pid(pid: u32, expected_markers: &[&str]) {
-    if pid <= 1 || !pid_matches_markers(pid, expected_markers).await {
+async fn terminate_detached_pid(pid: u32, engine_markers: &[&str], arg_markers: &[String]) {
+    if pid <= 1 || !pid_matches_markers(pid, engine_markers, arg_markers).await {
         return;
     }
     #[cfg(unix)]
     {
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGTERM);
+        let res = unsafe { libc::kill(-(pid as i32), libc::SIGTERM) };
+        if res != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            unsafe {
+                libc::kill(pid as i32, libc::SIGTERM);
+            }
         }
         for _ in 0..20 {
             let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
@@ -1225,8 +1266,11 @@ async fn terminate_detached_pid(pid: u32, expected_markers: &[&str]) {
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
+        let res = unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        if res != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            unsafe {
+                libc::kill(pid as i32, libc::SIGKILL);
+            }
         }
     }
     #[cfg(windows)]
@@ -1282,6 +1326,13 @@ fn spawn_command_for_runtime(
 
     wrap.spawn()
         .map_err(|e| AppError::Message(format!("Failed to start {label} runtime: {e}")))
+}
+
+struct OpenAiHealthTarget<'a> {
+    source_id: Option<&'a str>,
+    log_path: Option<&'a Path>,
+    endpoint_url: &'a str,
+    expected_model: Option<&'a str>,
 }
 
 struct LlamaLaunchSpec<'a> {
@@ -1441,6 +1492,7 @@ impl LocalRuntimeManager {
                     Some(spec.source_id),
                     Some(&log_path),
                     &endpoint_url,
+                    Some(spec.served_name),
                     cancel_rx,
                     90,
                 )
@@ -1472,7 +1524,7 @@ impl LocalRuntimeManager {
         engine: LocalEngine,
         repo_or_model: &str,
         port: u16,
-        _target_ctx: u32,
+        target_ctx: u32,
         keep_alive: bool,
     ) -> Result<Option<u32>, AppError> {
         let local_dev = tokio::task::spawn_blocking(probe_local_device)
@@ -1490,19 +1542,26 @@ impl LocalRuntimeManager {
                     .ok_or_else(|| {
                         AppError::Message("mlx_lm runtime is not installed on this device".into())
                     })?;
-                let mut c = if exe.ends_with("python3")
-                    || exe.ends_with("python.exe")
-                    || exe.ends_with("python")
-                {
+                let file_name = Path::new(exe)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let mut c = if file_name.starts_with("python") {
                     let mut py = tokio::process::Command::new(exe);
                     py.args(["-m", "mlx_lm.server"]);
                     py
+                } else if file_name == "mlx_lm" || file_name == "mlx_lm.exe" {
+                    let mut mlx = tokio::process::Command::new(exe);
+                    mlx.arg("server");
+                    mlx
                 } else {
                     tokio::process::Command::new(exe)
                 };
                 for (k, v) in super::engine_installer::proxy_env_overrides() {
                     c.env(k, v);
                 }
+                let max_toks = (target_ctx / 4).clamp(4096, 16384);
                 c.args([
                     "--model",
                     repo_or_model,
@@ -1510,6 +1569,8 @@ impl LocalRuntimeManager {
                     "127.0.0.1",
                     "--port",
                     &port.to_string(),
+                    "--max-tokens",
+                    &max_toks.to_string(),
                 ]);
                 c
             }
@@ -1643,7 +1704,26 @@ impl LocalRuntimeManager {
 
                 match remote_container_state(&ssh_target, &container_name).await {
                     Ok(Some(state)) if state == "running" => {}
-                    _ => break,
+                    Ok(_) => break,
+                    Err(err) => {
+                        failures = failures.saturating_add(1);
+                        let wait_secs = backoff_secs[failures.min(backoff_secs.len() - 1)];
+                        log::debug!(
+                            "[local_models:{source_id}] transient remote state check error (retry in {wait_secs}s): {err}"
+                        );
+                        tokio::select! {
+                            _ = tunnel_rx.changed() => {
+                                if *tunnel_rx.borrow() {
+                                    break;
+                                }
+                            }
+                            _ = tokio::time::sleep(Duration::from_secs(wait_secs)) => {}
+                        }
+                        if *tunnel_rx.borrow() {
+                            break;
+                        }
+                        continue;
+                    }
                 }
 
                 if let Ok(live_port) =
@@ -1675,7 +1755,7 @@ impl LocalRuntimeManager {
                 )
                 .await
                 {
-                    Ok(new_child) => {
+                    Ok(mut new_child) => {
                         let new_pid = new_child.id();
                         let mut updated = false;
                         {
@@ -1685,6 +1765,13 @@ impl LocalRuntimeManager {
                                 last_healthy_since = std::time::Instant::now();
                                 failures = 0;
                                 updated = true;
+                            } else {
+                                let _ = new_child.start_kill();
+                                let _ = tokio::time::timeout(
+                                    Duration::from_secs(2),
+                                    Box::into_pin(new_child.wait()),
+                                )
+                                .await;
                             }
                         }
                         if !updated {
@@ -1711,57 +1798,84 @@ impl LocalRuntimeManager {
         Ok(initial_pid)
     }
 
+    async fn child_exited_error(
+        &self,
+        source_id: &str,
+        log_path: Option<&Path>,
+        ssh_target: Option<&str>,
+    ) -> Result<(), AppError> {
+        let exited = {
+            let mut guard = self.children.lock().await;
+            match guard.get_mut(source_id) {
+                Some(entry) => match entry.child.try_wait() {
+                    Ok(Some(status)) => {
+                        guard.remove(source_id);
+                        Some(status)
+                    }
+                    _ => None,
+                },
+                None => None,
+            }
+        };
+        let Some(status) = exited else {
+            return Ok(());
+        };
+        let log_tail = log_path
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|raw| {
+                let text = if let Some(target) = ssh_target {
+                    super::hardware::classify_ssh_error(raw.trim(), target)
+                } else {
+                    raw.trim().to_string()
+                };
+                truncate_tail_utf8(&text, 800)
+            })
+            .unwrap_or_default();
+        let dll_hint = if matches!(status.code(), Some(-1073741515)) {
+            " (Windows missing DLL 0xC0000135: install Microsoft VC++ Redistributable or Vulkan Runtime)"
+        } else {
+            ""
+        };
+        Err(AppError::Message(if log_tail.is_empty() {
+            format!("Runtime exited immediately with status {status}{dll_hint}")
+        } else {
+            format!("Runtime exited immediately with status {status}{dll_hint}: {log_tail}")
+        }))
+    }
+
+    async fn endpoint_serving_model(
+        client: &reqwest::Client,
+        endpoint_url: &str,
+        expected_model: Option<&str>,
+    ) -> bool {
+        let Some(entries) = probe_openai_compat(client, endpoint_url).await else {
+            return false;
+        };
+        if entries.is_empty() {
+            return false;
+        }
+        expected_model.is_none_or(|m| entries.iter().any(|e| e.id.eq_ignore_ascii_case(m)))
+    }
+
     async fn wait_for_openai_health(
         &self,
         source_id: Option<&str>,
         log_path: Option<&Path>,
         endpoint_url: &str,
+        expected_model: Option<&str>,
         cancel_rx: &mut watch::Receiver<bool>,
         max_attempts: u32,
     ) -> Result<(), AppError> {
         let client = build_no_proxy_client(Duration::from_secs(2));
-        let health_url = format!("{endpoint_url}/v1/models");
         for _ in 0..max_attempts {
             if *cancel_rx.borrow() {
                 return Err(AppError::Message("Deploy cancelled by user".into()));
             }
             if let Some(sid) = source_id {
-                let exited = {
-                    let mut guard = self.children.lock().await;
-                    match guard.get_mut(sid) {
-                        Some(entry) => match entry.child.try_wait() {
-                            Ok(Some(status)) => {
-                                guard.remove(sid);
-                                Some(status)
-                            }
-                            _ => None,
-                        },
-                        None => None,
-                    }
-                };
-                if let Some(status) = exited {
-                    let log_tail = log_path
-                        .and_then(|p| std::fs::read_to_string(p).ok())
-                        .map(|raw| truncate_tail_utf8(raw.trim(), 800))
-                        .unwrap_or_default();
-                    let dll_hint = if matches!(status.code(), Some(-1073741515)) {
-                        " (Windows missing DLL 0xC0000135: install Microsoft VC++ Redistributable or Vulkan Runtime)"
-                    } else {
-                        ""
-                    };
-                    return Err(AppError::Message(if log_tail.is_empty() {
-                        format!("Runtime exited immediately with status {status}{dll_hint}")
-                    } else {
-                        format!(
-                            "Runtime exited immediately with status {status}{dll_hint}: {log_tail}"
-                        )
-                    }));
-                }
+                self.child_exited_error(sid, log_path, None).await?;
             }
-            if let Ok(resp) = client.get(&health_url).send().await {
-                if resp.status().is_success() {
-                    return Ok(());
-                }
+            if Self::endpoint_serving_model(&client, endpoint_url, expected_model).await {
+                return Ok(());
             }
             tokio::select! {
                 _ = cancel_rx.changed() => {
@@ -1773,21 +1887,18 @@ impl LocalRuntimeManager {
             }
         }
         Err(AppError::Message(format!(
-            "Timed out waiting for runtime health check at {health_url}"
+            "Timed out waiting for runtime health check at {endpoint_url}/v1/models"
         )))
     }
 
     async fn wait_for_local_openai_health_stall_aware(
         &self,
-        source_id: Option<&str>,
-        log_path: Option<&Path>,
-        endpoint_url: &str,
+        target: &OpenAiHealthTarget<'_>,
         cancel_rx: &mut watch::Receiver<bool>,
         max_total: Duration,
         stall_limit: Duration,
     ) -> Result<(), AppError> {
         let client = build_no_proxy_client(Duration::from_secs(2));
-        let health_url = format!("{endpoint_url}/v1/models");
         let start = std::time::Instant::now();
         let mut last_progress = std::time::Instant::now();
         let mut last_log_len = 0_u64;
@@ -1797,49 +1908,19 @@ impl LocalRuntimeManager {
             if *cancel_rx.borrow() {
                 return Err(AppError::Message("Deploy cancelled by user".into()));
             }
-            if let Some(sid) = source_id {
-                let exited = {
-                    let mut guard = self.children.lock().await;
-                    match guard.get_mut(sid) {
-                        Some(entry) => match entry.child.try_wait() {
-                            Ok(Some(status)) => {
-                                guard.remove(sid);
-                                Some(status)
-                            }
-                            _ => None,
-                        },
-                        None => None,
-                    }
-                };
-                if let Some(status) = exited {
-                    let log_tail = log_path
-                        .and_then(|p| std::fs::read_to_string(p).ok())
-                        .map(|raw| truncate_tail_utf8(raw.trim(), 800))
-                        .unwrap_or_default();
-                    let dll_hint = if matches!(status.code(), Some(-1073741515)) {
-                        " (Windows missing DLL 0xC0000135: install Microsoft VC++ Redistributable or Vulkan Runtime)"
-                    } else {
-                        ""
-                    };
-                    return Err(AppError::Message(if log_tail.is_empty() {
-                        format!("Runtime exited immediately with status {status}{dll_hint}")
-                    } else {
-                        format!(
-                            "Runtime exited immediately with status {status}{dll_hint}: {log_tail}"
-                        )
-                    }));
-                }
+            if let Some(sid) = target.source_id {
+                self.child_exited_error(sid, target.log_path, None).await?;
             }
-            if let Ok(resp) = client.get(&health_url).send().await {
-                if resp.status().is_success() {
-                    return Ok(());
-                }
+            if Self::endpoint_serving_model(&client, target.endpoint_url, target.expected_model)
+                .await
+            {
+                return Ok(());
             }
             if start.elapsed() >= max_total {
                 break;
             }
             if attempt > 0 && attempt % 5 == 0 {
-                if let Some(path) = log_path {
+                if let Some(path) = target.log_path {
                     if let Ok(meta) = std::fs::metadata(path) {
                         let len = meta.len();
                         if len > last_log_len {
@@ -1872,35 +1953,47 @@ impl LocalRuntimeManager {
             }
         }
         Err(AppError::Message(format!(
-            "Timed out waiting for runtime health check at {health_url}"
+            "Timed out waiting for runtime health check at {}/v1/models",
+            target.endpoint_url
         )))
     }
 
     async fn wait_for_remote_openai_health(
         &self,
-        endpoint_url: &str,
+        target: &OpenAiHealthTarget<'_>,
         ssh_target: &str,
         container_name: &str,
         cache_dir: Option<&str>,
         cancel_rx: &mut watch::Receiver<bool>,
     ) -> Result<(), AppError> {
         let client = build_no_proxy_client(Duration::from_secs(2));
-        let health_url = format!("{endpoint_url}/v1/models");
         let start = std::time::Instant::now();
         let mut last_progress = std::time::Instant::now();
         let mut last_cache_bytes = 0_u64;
         let mut last_logs_tail = String::new();
         let max_total = Duration::from_secs(1800);
         let stall_limit = Duration::from_secs(240);
+        let tunnel_log = super::domain::LoopbackUrl::parse(target.endpoint_url)
+            .ok()
+            .map(|u| {
+                get_app_config_dir()
+                    .join("local-models")
+                    .join("logs")
+                    .join(format!("tunnel-{}.log", u.port().get()))
+            });
 
         for attempt in 0_u32.. {
             if *cancel_rx.borrow() {
                 return Err(AppError::Message("Deploy cancelled by user".into()));
             }
-            if let Ok(resp) = client.get(&health_url).send().await {
-                if resp.status().is_success() {
-                    return Ok(());
-                }
+            if let Some(sid) = target.source_id {
+                self.child_exited_error(sid, tunnel_log.as_deref(), Some(ssh_target))
+                    .await?;
+            }
+            if Self::endpoint_serving_model(&client, target.endpoint_url, target.expected_model)
+                .await
+            {
+                return Ok(());
             }
             if start.elapsed() >= max_total {
                 break;
@@ -1951,7 +2044,8 @@ impl LocalRuntimeManager {
             }
         }
         Err(AppError::Message(format!(
-            "Timed out waiting for remote runtime health check at {health_url}"
+            "Timed out waiting for remote runtime health check at {}/v1/models",
+            target.endpoint_url
         )))
     }
 
@@ -2070,7 +2164,12 @@ impl LocalRuntimeManager {
                 .and_then(|h| h.cache_dir);
             if let Err(err) = self
                 .wait_for_remote_openai_health(
-                    &endpoint_url,
+                    &OpenAiHealthTarget {
+                        source_id: Some(source_id),
+                        log_path: None,
+                        endpoint_url: &endpoint_url,
+                        expected_model: Some(&rec.served_name),
+                    },
                     &ssh_target,
                     &container_name,
                     cache_dir.as_deref(),
@@ -2159,6 +2258,16 @@ impl LocalRuntimeManager {
 
         let target_ctx = rec.effective_context.max(MIN_CODING_CONTEXT_TOKENS);
         if rec.engine == LocalEngine::LlamaCpp {
+            if managed_llama_server_path().is_none()
+                && resolve_binary_path("llama-server").is_none()
+            {
+                ensure_local_engine_ready(
+                    LocalEngine::LlamaCpp,
+                    &CancellationToken::never(),
+                    |_, _| {},
+                )
+                .await?;
+            }
             let model_path = rec
                 .local_model_path
                 .as_deref()
@@ -2224,9 +2333,12 @@ impl LocalRuntimeManager {
         let (_tx, mut rx) = watch::channel(false);
         if let Err(err) = self
             .wait_for_local_openai_health_stall_aware(
-                Some(&rec.source_id),
-                Some(&log_path),
-                &endpoint_url,
+                &OpenAiHealthTarget {
+                    source_id: Some(&rec.source_id),
+                    log_path: Some(&log_path),
+                    endpoint_url: &endpoint_url,
+                    expected_model: Some(&rec.served_name),
+                },
                 &mut rx,
                 Duration::from_secs(1800),
                 Duration::from_secs(240),
@@ -2293,7 +2405,8 @@ impl LocalRuntimeManager {
                     .clone()
                     .unwrap_or_else(|| container_name_for_source(&rec.source_id));
                 if let Some(pid) = rec.pid {
-                    terminate_detached_pid(pid, &["llama-server", "mlx_lm", "python", "ssh"]).await;
+                    let (eng_markers, arg_markers) = pid_markers_for_record(rec);
+                    terminate_detached_pid(pid, &eng_markers, &arg_markers).await;
                     let sid = source_id.to_string();
                     let _ = update_persisted_services(move |records| {
                         if let Some(entry) = records.iter_mut().find(|r| r.source_id == sid) {
@@ -2308,7 +2421,8 @@ impl LocalRuntimeManager {
                 return Ok(());
             }
             if let Some(pid) = rec.pid {
-                terminate_detached_pid(pid, &["llama-server", "mlx_lm", "python", "ssh"]).await;
+                let (eng_markers, arg_markers) = pid_markers_for_record(rec);
+                terminate_detached_pid(pid, &eng_markers, &arg_markers).await;
                 let sid = source_id.to_string();
                 let _ = update_persisted_services(move |records| {
                     if let Some(entry) = records.iter_mut().find(|r| r.source_id == sid) {
@@ -2339,7 +2453,10 @@ impl LocalRuntimeManager {
                 let (_, models) = probe_ollama(&client, &self.ollama_base_url).await;
                 models.into_iter().find_map(|m| {
                     let sid = SourceId::from_parts(LocalEngine::Ollama, "local", &m.name);
-                    (sid.as_str() == source_id).then(|| (self.ollama_base_url.clone(), m.name))
+                    let tagless = m.name.strip_suffix(":latest").unwrap_or(&m.name);
+                    let sid_tagless = SourceId::from_parts(LocalEngine::Ollama, "local", tagless);
+                    (sid.as_str() == source_id || sid_tagless.as_str() == source_id)
+                        .then(|| (self.ollama_base_url.clone(), m.name))
                 })
             }
         };
@@ -2394,7 +2511,13 @@ impl LocalRuntimeManager {
                     let (_, models) = probe_ollama(&client, &self.ollama_base_url).await;
                     models.into_iter().find_map(|m| {
                         let sid = SourceId::from_parts(LocalEngine::Ollama, "local", &m.name);
-                        (sid.as_str() == source_id).then(|| (self.ollama_base_url.clone(), m.name))
+                        let tagless = m.name.strip_suffix(":latest").unwrap_or(&m.name);
+                        let sid_tagless =
+                            SourceId::from_parts(LocalEngine::Ollama, "local", tagless);
+                        (sid.as_str() == source_id
+                            || sid_tagless.as_str() == source_id
+                            || ollama_tag_matches(source_id, &m.name))
+                        .then(|| (self.ollama_base_url.clone(), m.name))
                     })
                 };
                 if let Some((endpoint_url, served_name)) = ollama_target {
@@ -2577,18 +2700,64 @@ impl LocalRuntimeManager {
 
     pub async fn reconcile_on_startup(&self, state: AppState) {
         let records = load_persisted_services();
-        let mut stale_pids: Vec<(String, u32)> = Vec::new();
-        for rec in &records {
-            if !rec.keep_alive {
-                if let Some(pid) = rec.pid {
-                    stale_pids.push((rec.source_id.clone(), pid));
+        let mut sources_to_start: HashSet<String> = HashSet::new();
+        if let Ok(rows) = state.db.list_active_local_source_bindings() {
+            for row in rows {
+                if is_active_local_row(&state.db, &row) {
+                    sources_to_start.insert(row.source_id);
                 }
             }
         }
+
+        let health_client = build_no_proxy_client(Duration::from_secs(2));
+        let mut stale_pids: Vec<(String, u32, Vec<&'static str>, Vec<String>)> = Vec::new();
+        let mut healthy_bound: HashSet<String> = HashSet::new();
+        for rec in &records {
+            if !sources_to_start.contains(&rec.source_id) {
+                if !rec.keep_alive {
+                    if let Some(pid) = rec.pid {
+                        let (eng, args) = pid_markers_for_record(rec);
+                        stale_pids.push((rec.source_id.clone(), pid, eng, args));
+                    }
+                }
+                continue;
+            }
+            if rec.is_remote {
+                if let Some(pid) = rec.pid {
+                    let (eng, args) = pid_markers_for_record(rec);
+                    stale_pids.push((rec.source_id.clone(), pid, eng, args));
+                }
+                continue;
+            }
+            let already_serving = if rec.engine == LocalEngine::Ollama {
+                let ver_url = format!("{}/api/version", rec.endpoint_url.trim_end_matches('/'));
+                health_client
+                    .get(&ver_url)
+                    .send()
+                    .await
+                    .is_ok_and(|r| r.status().is_success())
+            } else {
+                Self::endpoint_serving_model(
+                    &health_client,
+                    &rec.endpoint_url,
+                    Some(&rec.served_name),
+                )
+                .await
+            };
+            if already_serving {
+                healthy_bound.insert(rec.source_id.clone());
+            } else if !rec.keep_alive {
+                if let Some(pid) = rec.pid {
+                    let (eng, args) = pid_markers_for_record(rec);
+                    stale_pids.push((rec.source_id.clone(), pid, eng, args));
+                }
+            }
+        }
+
         if !stale_pids.is_empty() {
             let mut cleared_ids = HashSet::new();
-            for (sid, pid) in stale_pids {
-                terminate_detached_pid(pid, &["llama-server", "mlx_lm", "python", "ssh"]).await;
+            for (sid, pid, eng, args) in stale_pids {
+                terminate_detached_pid(pid, &eng, &args).await;
                 cleared_ids.insert(sid);
             }
             let _ = update_persisted_services(move |items| {
@@ -2601,54 +2770,25 @@ impl LocalRuntimeManager {
             });
         }
 
-        let mut sources_to_start: HashSet<String> = HashSet::new();
-        for app in [
-            crate::app_config::AppType::Claude,
-            crate::app_config::AppType::Codex,
-            crate::app_config::AppType::OpenCode,
-        ] {
-            if let Ok(Some(provider)) = crate::mode::current::provider_in_use(&state.db, &app) {
-                if let Some(sid) = provider
-                    .meta
-                    .as_ref()
-                    .and_then(|m| m.local_source.as_ref())
-                    .map(|l| l.source_id.clone())
-                {
-                    sources_to_start.insert(sid);
-                }
-            }
-        }
-
-        let health_client = build_no_proxy_client(Duration::from_secs(2));
         for rec in records {
-            if !rec.managed || rec.engine == LocalEngine::Ollama {
+            if !rec.managed {
                 continue;
             }
             if !sources_to_start.contains(&rec.source_id) {
                 continue;
             }
-            let base = rec.endpoint_url.trim_end_matches('/');
-            let models_url = if base.ends_with("/v1") {
-                format!("{base}/models")
-            } else {
-                format!("{base}/v1/models")
-            };
-            let already_listening = health_client
-                .get(&models_url)
-                .send()
-                .await
-                .is_ok_and(|r| r.status().is_success());
-            if !already_listening {
-                log::info!(
-                    "[local_models] Auto-starting bound runtime on startup: {}",
+            if healthy_bound.contains(&rec.source_id) {
+                continue;
+            }
+            log::info!(
+                "[local_models] Auto-starting bound runtime on startup: {}",
+                rec.source_id
+            );
+            if let Err(err) = self.start_service(&state, &rec.source_id).await {
+                log::warn!(
+                    "[local_models] Failed auto-starting '{}' on startup: {err}",
                     rec.source_id
                 );
-                if let Err(err) = self.start_service(&state, &rec.source_id).await {
-                    log::warn!(
-                        "[local_models] Failed auto-starting '{}' on startup: {err}",
-                        rec.source_id
-                    );
-                }
             }
         }
     }
@@ -2685,11 +2825,16 @@ impl LocalRuntimeManager {
             }
         }
 
-        let detached_to_stop: Vec<(String, u32)> = load_persisted_services()
-            .into_iter()
-            .filter(|rec| !rec.keep_alive && !stopped_ids.contains(&rec.source_id))
-            .filter_map(|rec| rec.pid.map(|pid| (rec.source_id, pid)))
-            .collect();
+        let detached_to_stop: Vec<(String, u32, Vec<&'static str>, Vec<String>)> =
+            load_persisted_services()
+                .into_iter()
+                .filter(|rec| !rec.keep_alive && !stopped_ids.contains(&rec.source_id))
+                .filter_map(|rec| {
+                    let pid = rec.pid?;
+                    let (eng, args) = pid_markers_for_record(&rec);
+                    Some((rec.source_id, pid, eng, args))
+                })
+                .collect();
 
         let child_tasks = stopped.into_iter().map(|running| async move {
             log::info!(
@@ -2710,12 +2855,12 @@ impl LocalRuntimeManager {
                 }
             }
         });
-        let detached_tasks = detached_to_stop.iter().map(|(sid, pid)| {
+        let detached_tasks = detached_to_stop.iter().map(|(sid, pid, eng, args)| {
             let sid_str = sid.as_str();
             let pid_val = *pid;
             async move {
                 log::info!("Stopping detached non-keep-alive runtime: {sid_str} (pid={pid_val})");
-                terminate_detached_pid(pid_val, &["llama-server", "mlx_lm", "python", "ssh"]).await;
+                terminate_detached_pid(pid_val, eng, args).await;
             }
         });
         futures::future::join(
@@ -2725,7 +2870,7 @@ impl LocalRuntimeManager {
         .await;
 
         let mut all_cleared = stopped_ids;
-        for (sid, _) in detached_to_stop {
+        for (sid, _, _, _) in detached_to_stop {
             all_cleared.insert(sid);
         }
         if !all_cleared.is_empty() {

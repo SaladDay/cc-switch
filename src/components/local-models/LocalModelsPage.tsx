@@ -17,14 +17,18 @@ import {
   type LocalService,
 } from "@/lib/api/localModels";
 import {
-  isTerminalDeployStage,
+  clearStaleJob,
+  getActiveDeployJobs,
   seedDeployStart,
   setDeploySheetOpen,
+  setFocusedJobId,
+  setJobCancelling,
   setLastDeployRequest,
   syncActiveDeploys,
   useLocalModelsDeployEvents,
   useLocalModelsDeployState,
 } from "@/lib/localModels/deployStore";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import {
   useAddSshDeviceMutation,
   useBindLocalToolsMutation,
@@ -68,10 +72,19 @@ interface LocalModelsPageProps {
   onNavigateToApp: (app: AppId) => void;
 }
 
+const TOOL_LABELS: Record<BindableAppId, string> = {
+  claude: APP_DISPLAY_NAME.claude,
+  codex: APP_DISPLAY_NAME.codex,
+  opencode: APP_DISPLAY_NAME.opencode,
+  gemini: APP_DISPLAY_NAME.gemini,
+};
+
 export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
   const { t } = useTranslation();
   useLocalModelsDeployEvents();
   const {
+    jobs: deployJobs,
+    cancellingJobIds,
     progress: deployProgress,
     lastRequest: lastDeployRequest,
     sheetOpen: deployOpen,
@@ -101,15 +114,15 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
   const [activeTab, setActiveTab] = useState<LocalModelsTab>("discover");
   const [hoveredModelId, setHoveredModelId] = useState<string | null>(null);
 
-  const [selectedModel, setSelectedModel] = useState<DiscoverModel | null>(
-    null,
-  );
+  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   const [installOpen, setInstallOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [sshOpen, setSshOpen] = useState(false);
   const [removeSshTarget, setRemoveSshTarget] = useState<DeviceNode | null>(
     null,
   );
+  const [stopConfirmTarget, setStopConfirmTarget] =
+    useState<LocalService | null>(null);
 
   const [busyServiceIds, setBusyServiceIds] = useState<Set<string>>(
     () => new Set(),
@@ -129,23 +142,54 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
   const discoverModels = overview?.discoverModels ?? [];
   const services = overview?.services ?? [];
   const hasRunnableModels = discoverModels.some((m) => m.fitStatus !== "noFit");
+  const selectedModel = selectedModelId
+    ? (discoverModels.find((m) => m.modelId === selectedModelId) ?? null)
+    : null;
+  const activeDeployJobs = getActiveDeployJobs(deployJobs);
+  const deployingModelIds = new Set(activeDeployJobs.map((j) => j.modelId));
+
+  useEffect(() => {
+    setSelectedModelId(null);
+    setInstallOpen(false);
+  }, [activeDeviceId]);
+
+  useEffect(() => {
+    if (!overview || isFetching) return;
+    if (
+      bindService &&
+      !overview.services.some((s) => s.sourceId === bindService.sourceId)
+    ) {
+      setBindService(null);
+    }
+    if (
+      detailService &&
+      !overview.services.some((s) => s.sourceId === detailService.sourceId)
+    ) {
+      setDetailService(null);
+    }
+    if (
+      stopConfirmTarget &&
+      !overview.services.some((s) => s.sourceId === stopConfirmTarget.sourceId)
+    ) {
+      setStopConfirmTarget(null);
+    }
+  }, [overview, isFetching, bindService, detailService, stopConfirmTarget]);
 
   const activeBindService = bindService
-    ? (services.find((s) => s.sourceId === bindService.sourceId) ?? bindService)
+    ? (services.find((s) => s.sourceId === bindService.sourceId) ?? null)
     : null;
   const activeDetailService = detailService
-    ? (services.find((s) => s.sourceId === detailService.sourceId) ??
-      detailService)
+    ? (services.find((s) => s.sourceId === detailService.sourceId) ?? null)
     : null;
 
   const openInstallForModel = (model: DiscoverModel) => {
-    setSelectedModel(model);
+    setSelectedModelId(model.modelId);
     setInstallOpen(true);
   };
 
   const handleSelectParetoModel = (model: DiscoverModel) => {
     if (model.isInstalled && model.installedSourceId) {
-      openDetailBySourceId(model.installedSourceId);
+      void openDetailBySourceId(model.installedSourceId);
       return;
     }
     openInstallForModel(model);
@@ -168,10 +212,20 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
     }
   };
 
-  const openDetailBySourceId = (sourceId: string) => {
+  const openDetailBySourceId = async (sourceId: string) => {
     const found = services.find((s) => s.sourceId === sourceId);
     if (found) {
       setDetailService(found);
+      return;
+    }
+    const refreshed = await refetch();
+    const refound = (refreshed.data?.services ?? []).find(
+      (s) => s.sourceId === sourceId,
+    );
+    if (refound) {
+      setDetailService(refound);
+    } else {
+      toast.error(t("localModels.errors.serviceNotFound"));
     }
   };
 
@@ -191,6 +245,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
     setServiceBusy(sourceId, true);
     try {
       await startService.mutateAsync(sourceId);
+      toast.success(t("localModels.start.success"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
@@ -198,14 +253,60 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
     }
   };
 
+  const executeStopService = async (svc: LocalService) => {
+    const prevBoundLabels = svc.boundTools.map((b) => TOOL_LABELS[b.appType]);
+    setServiceBusy(svc.sourceId, true);
+    try {
+      await stopService.mutateAsync(svc.sourceId);
+      setStopConfirmTarget(null);
+      if (prevBoundLabels.length > 0) {
+        toast.success(
+          t("localModels.stop.disconnectedSuccess", {
+            tools: prevBoundLabels.join(", "),
+          }),
+        );
+      } else {
+        toast.success(t("localModels.stop.success"));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setServiceBusy(svc.sourceId, false);
+    }
+  };
+
   const handleStopService = async (sourceId: string) => {
+    const target = services.find((s) => s.sourceId === sourceId);
+    if (target && target.boundTools.length > 0) {
+      setStopConfirmTarget(target);
+      return;
+    }
+    if (target) {
+      await executeStopService(target);
+      return;
+    }
     setServiceBusy(sourceId, true);
     try {
       await stopService.mutateAsync(sourceId);
+      toast.success(t("localModels.stop.success"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setServiceBusy(sourceId, false);
+    }
+  };
+
+  const handleCancelDeploy = async (jobId: string) => {
+    setJobCancelling(jobId, true);
+    try {
+      const cancelled = await localModelsApi.cancelDeploy(jobId);
+      if (!cancelled) {
+        clearStaleJob(jobId);
+        void refetch();
+      }
+    } catch (err) {
+      setJobCancelling(jobId, false);
+      toast.error(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -216,18 +317,21 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
     bindTools: BindableAppId[];
     keepAlive: boolean;
   }) => {
-    setLastDeployRequest(params);
     try {
       const started = await startDeploy.mutateAsync(params);
+      setLastDeployRequest(params);
       setInstallOpen(false);
+      setSelectedModelId(null);
+      const resolvedEngine =
+        discoverModels
+          .find((m) => m.modelId === params.modelId)
+          ?.installOptions.find((o) => o.recipeId === params.recipeId)
+          ?.engine ?? "ollama";
       seedDeployStart({
         jobId: started.jobId,
         modelId: params.modelId,
         recipeId: params.recipeId,
-        engine:
-          selectedModel?.installOptions.find(
-            (o) => o.recipeId === params.recipeId,
-          )?.engine ?? "ollama",
+        engine: resolvedEngine,
         sourceId: started.sourceId,
         stage: "preparing",
         progressPct: 2,
@@ -353,56 +457,58 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
           aria-labelledby={`local-models-tab-${activeTab}`}
           className="mx-auto flex w-full max-w-[1160px] flex-col gap-5 px-6 pb-10 pt-5"
         >
-          {deployProgress &&
-            !isTerminalDeployStage(deployProgress.stage) &&
-            !deployOpen && (
-              <div
-                data-testid="active-deploy-banner"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-border bg-surface px-4 py-2.5"
-              >
-                <div className="flex min-w-0 items-center gap-2.5 text-body">
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-action-text" />
-                  <span className="truncate font-medium text-fg-1">
-                    {discoverModels.find(
-                      (m) => m.modelId === deployProgress.modelId,
-                    )?.displayName ?? deployProgress.modelId}
-                  </span>
-                  <span className="text-caption text-fg-2">
-                    {deployProgress.message ??
-                      t("localModels.deploy.stageDownloading")}
-                  </span>
-                  {typeof deployProgress.progressPct === "number" && (
-                    <span className="text-caption tabular-nums text-fg-3">
-                      {Math.round(deployProgress.progressPct)}%
+          {!deployOpen &&
+            activeDeployJobs.map((job) => {
+              const cancelling = Boolean(cancellingJobIds[job.jobId]);
+              return (
+                <div
+                  key={job.jobId}
+                  data-testid="active-deploy-banner"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-border bg-surface px-4 py-2.5"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5 text-body">
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-action-text" />
+                    <span className="truncate font-medium text-fg-1">
+                      {discoverModels.find((m) => m.modelId === job.modelId)
+                        ?.displayName ?? job.modelId}
                     </span>
-                  )}
+                    <span className="text-caption text-fg-2">
+                      {job.message ?? t("localModels.deploy.stageDownloading")}
+                    </span>
+                    {typeof job.progressPct === "number" && (
+                      <span className="text-caption tabular-nums text-fg-3">
+                        {Math.round(job.progressPct)}%
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="neutral"
+                      size="compact"
+                      onClick={() => {
+                        setFocusedJobId(job.jobId);
+                        setDeploySheetOpen(true);
+                      }}
+                    >
+                      {t("localModels.deploy.viewProgress")}
+                    </Button>
+                    <Button
+                      variant="quiet"
+                      size="compact"
+                      disabled={cancelling}
+                      onClick={() => void handleCancelDeploy(job.jobId)}
+                    >
+                      {cancelling && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      {cancelling
+                        ? t("localModels.deploy.cancelling")
+                        : t("common.cancel")}
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="neutral"
-                    size="compact"
-                    onClick={() => setDeploySheetOpen(true)}
-                  >
-                    {t("localModels.deploy.viewProgress")}
-                  </Button>
-                  <Button
-                    variant="quiet"
-                    size="compact"
-                    onClick={() => {
-                      void localModelsApi
-                        .cancelDeploy(deployProgress.jobId)
-                        .catch((err) => {
-                          toast.error(
-                            err instanceof Error ? err.message : String(err),
-                          );
-                        });
-                    }}
-                  >
-                    {t("common.cancel")}
-                  </Button>
-                </div>
-              </div>
-            )}
+              );
+            })}
 
           {isLoading && !overview ? (
             <div className="rounded-panel border border-border bg-surface px-4 py-8 text-center text-body text-fg-2">
@@ -467,10 +573,17 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
                 aria-label={t("localModels.pareto.title")}
                 className="overflow-hidden rounded-panel border border-border bg-surface"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+                <div
+                  className={
+                    hasRunnableModels
+                      ? "flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5"
+                      : "flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+                  }
+                >
                   <DevicePicker
                     devices={devices}
                     activeDeviceId={activeDeviceId}
+                    isSwitching={selectDevice.isPending}
                     onSelectDevice={(id) => {
                       void selectDevice.mutateAsync(id).catch((err) => {
                         toast.error(
@@ -502,9 +615,10 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
                 models={discoverModels}
                 activeDevice={activeDevice}
                 hoveredModelId={hoveredModelId}
+                deployingModelIds={deployingModelIds}
                 onHoverModel={setHoveredModelId}
                 onSelectInstall={openInstallForModel}
-                onManageInstalled={openDetailBySourceId}
+                onManageInstalled={(sid) => void openDetailBySourceId(sid)}
                 onOpenMore={() => setMoreOpen(true)}
                 onOpenAddSsh={() => setSshOpen(true)}
               />
@@ -524,7 +638,10 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
 
       <InstallRecipeSheet
         open={installOpen}
-        onOpenChange={setInstallOpen}
+        onOpenChange={(open) => {
+          setInstallOpen(open);
+          if (!open) setSelectedModelId(null);
+        }}
         model={selectedModel}
         deviceId={activeDeviceId}
         deviceKind={activeDevice?.kind}
@@ -537,11 +654,21 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
         open={deployOpen}
         onOpenChange={setDeploySheetOpen}
         progress={deployProgress}
-        onCancelDeploy={(jobId) => {
-          void localModelsApi.cancelDeploy(jobId).catch((err) => {
-            toast.error(err instanceof Error ? err.message : String(err));
-          });
-        }}
+        modelDisplayName={
+          deployProgress
+            ? (discoverModels.find((m) => m.modelId === deployProgress.modelId)
+                ?.displayName ??
+              services.find((s) => s.sourceId === deployProgress.sourceId)
+                ?.displayName)
+            : undefined
+        }
+        isCancelling={
+          deployProgress
+            ? Boolean(cancellingJobIds[deployProgress.jobId])
+            : false
+        }
+        isRetrying={startDeploy.isPending}
+        onCancelDeploy={(jobId) => void handleCancelDeploy(jobId)}
         onBindAfterReady={(sid) => void openBindBySourceId(sid)}
         onRetryDeploy={
           lastDeployRequest
@@ -549,6 +676,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
             : undefined
         }
         onViewMyModels={() => setActiveTab("models")}
+        onNavigateToApp={onNavigateToApp}
         onTestService={(sid) => testService.mutateAsync(sid)}
       />
 
@@ -569,6 +697,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
             ? busyServiceIds.has(activeDetailService.sourceId)
             : false
         }
+        keepAlivePending={setKeepAlive.isPending}
         onBindTools={(svc) => setBindService(svc)}
         onToggleKeepAlive={(sourceId, keepAlive) => {
           void setKeepAlive
@@ -589,7 +718,7 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
         models={discoverModels}
         device={activeDevice}
         onSelectInstall={openInstallForModel}
-        onManageInstalled={openDetailBySourceId}
+        onManageInstalled={(sid) => void openDetailBySourceId(sid)}
       />
 
       <BindToolsDialog
@@ -632,9 +761,24 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
               })}
             </DialogTitle>
           </DialogHeader>
-          <p className="px-6 py-2 text-body text-fg-2">
-            {t("localModels.ssh.removeConfirmMessage")}
-          </p>
+          <div className="space-y-2 px-6 py-2 text-body text-fg-2">
+            <p>{t("localModels.ssh.removeConfirmMessage")}</p>
+            {removeSshTarget &&
+              (() => {
+                const affected = services.filter(
+                  (s) => s.deviceId === removeSshTarget.deviceId,
+                );
+                if (affected.length === 0) return null;
+                return (
+                  <p className="rounded-control bg-warning-soft px-3 py-2 text-caption text-warning-text">
+                    {t("localModels.ssh.removeAffectedServices", {
+                      count: affected.length,
+                      names: affected.map((s) => s.displayName).join(", "),
+                    })}
+                  </p>
+                );
+              })()}
+          </div>
           <DialogFooter>
             <Button
               variant="neutral"
@@ -654,6 +798,55 @@ export function LocalModelsPage({ onNavigateToApp }: LocalModelsPageProps) {
               }}
             >
               {t("localModels.actions.remove")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={stopConfirmTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setStopConfirmTarget(null);
+        }}
+      >
+        <DialogContent zIndex="alert" className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {t("localModels.stop.confirmTitle", {
+                name: stopConfirmTarget?.displayName ?? "",
+              })}
+            </DialogTitle>
+          </DialogHeader>
+          <p className="px-6 py-2 text-body text-fg-2">
+            {t("localModels.stop.confirmMessage", {
+              tools: (stopConfirmTarget?.boundTools ?? [])
+                .map((b) => TOOL_LABELS[b.appType])
+                .join(", "),
+            })}
+          </p>
+          <DialogFooter>
+            <Button
+              variant="neutral"
+              size="compact"
+              onClick={() => setStopConfirmTarget(null)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              size="compact"
+              disabled={
+                !stopConfirmTarget ||
+                busyServiceIds.has(stopConfirmTarget.sourceId)
+              }
+              data-testid="confirm-stop-bound-btn"
+              onClick={() => {
+                if (stopConfirmTarget) {
+                  void executeStopService(stopConfirmTarget);
+                }
+              }}
+            >
+              {t("localModels.actions.stop")}
             </Button>
           </DialogFooter>
         </DialogContent>

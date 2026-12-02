@@ -1,9 +1,13 @@
 use crate::config::get_app_config_dir;
 use crate::error::AppError;
+use process_wrap::tokio::{KillOnDrop, TokioCommandWrap};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+use tokio::io::AsyncReadExt;
 
 use super::discovery::atomic_write_json;
 use super::domain::{calc_vram_budget_from_gpus, GpuSlot};
@@ -44,20 +48,73 @@ pub struct PersistedSshNode {
     pub cached: Option<DeviceNodeDto>,
 }
 
+static NODES_FILE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn nodes_file_lock() -> &'static Mutex<()> {
+    NODES_FILE_LOCK.get_or_init(|| Mutex::new(()))
+}
+
 fn nodes_file_path() -> PathBuf {
     get_app_config_dir().join("local").join("nodes.json")
 }
 
-pub fn load_nodes_state() -> PersistedNodesState {
+pub(crate) fn quarantine_corrupt_json(path: &std::path::Path) {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("nodes.json");
+    let backup = path.with_file_name(format!("{file_name}.corrupt.{ts}"));
+    let _ = std::fs::rename(path, &backup);
+}
+
+fn load_nodes_state_strict_unlocked() -> Result<PersistedNodesState, AppError> {
     let path = nodes_file_path();
-    match std::fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-        Err(_) => PersistedNodesState::default(),
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => match serde_json::from_str(&raw) {
+            Ok(state) => Ok(state),
+            Err(err) => {
+                log::warn!(
+                    "[local_models] Corrupt nodes state at {}: {err}; quarantining",
+                    path.display()
+                );
+                quarantine_corrupt_json(&path);
+                Err(AppError::Config(format!(
+                    "Corrupt local nodes configuration at {}: {err}",
+                    path.display()
+                )))
+            }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Ok(PersistedNodesState::default())
+        }
+        Err(err) => Err(AppError::io(&path, err)),
     }
 }
 
-pub fn save_nodes_state(state: &PersistedNodesState) -> Result<(), AppError> {
-    atomic_write_json(&nodes_file_path(), state)
+pub fn load_nodes_state() -> PersistedNodesState {
+    let _guard = nodes_file_lock().lock().unwrap_or_else(|e| e.into_inner());
+    match load_nodes_state_strict_unlocked() {
+        Ok(state) => state,
+        Err(err) => {
+            log::warn!("[local_models] Falling back to default nodes state: {err}");
+            PersistedNodesState::default()
+        }
+    }
+}
+
+pub(crate) fn update_nodes_state<F, T>(mutator: F) -> Result<T, AppError>
+where
+    F: FnOnce(&mut PersistedNodesState) -> Result<T, AppError>,
+{
+    let _guard = nodes_file_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = load_nodes_state_strict_unlocked()?;
+    let res = mutator(&mut state)?;
+    atomic_write_json(&nodes_file_path(), &state)?;
+    Ok(res)
 }
 
 fn apply_no_window(cmd: &mut Command) {
@@ -218,6 +275,57 @@ fn probe_python_mlx(py_path: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
+fn candidate_python_binaries() -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push_path = |path: String| {
+        if seen.insert(path.clone()) {
+            out.push(path);
+        }
+    };
+
+    for bin in [
+        "python3",
+        "python3.13",
+        "python3.12",
+        "python3.11",
+        "python3.10",
+    ] {
+        if let Some(p) = resolve_binary_path(bin) {
+            push_path(p);
+        }
+    }
+
+    let mut extra_dirs = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        extra_dirs.push(PathBuf::from(home).join(".local/bin"));
+    }
+    if let Ok(entries) = std::fs::read_dir("/Library/Frameworks/Python.framework/Versions") {
+        for entry in entries.flatten() {
+            extra_dirs.push(entry.path().join("bin"));
+        }
+    }
+    for dir in extra_dirs {
+        for bin in [
+            "python3",
+            "python3.13",
+            "python3.12",
+            "python3.11",
+            "python3.10",
+        ] {
+            let candidate = dir.join(bin);
+            if candidate.is_file() {
+                push_path(candidate.to_string_lossy().to_string());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
 fn detect_mlx_engine() -> EngineAvailabilityDto {
     let cli = detect_tool_binary(LocalEngine::Mlx, "mlx_lm.server", "--help");
     if cli.installed {
@@ -228,6 +336,20 @@ fn detect_mlx_engine() -> EngineAvailabilityDto {
             version: None,
             executable_path: cli.executable_path,
         };
+    }
+
+    if let Some(mlx_lm_path) = resolve_binary_path("mlx_lm") {
+        if let Some(ver) = run_command_stdout(&mlx_lm_path, &["--version"]).or_else(|| {
+            run_command_stdout(&mlx_lm_path, &["server", "--help"]).map(|_| String::new())
+        }) {
+            return EngineAvailabilityDto {
+                engine: LocalEngine::Mlx,
+                installed: true,
+                running: false,
+                version: (!ver.trim().is_empty()).then(|| ver.trim().to_string()),
+                executable_path: Some(mlx_lm_path),
+            };
+        }
     }
 
     if let Ok(managed_py) = managed_mlx_python_path() {
@@ -245,14 +367,24 @@ fn detect_mlx_engine() -> EngineAvailabilityDto {
         }
     }
 
-    let py_path = resolve_binary_path("python3");
-    let py_ver = py_path.as_deref().and_then(probe_python_mlx);
+    for py_path in candidate_python_binaries() {
+        if let Some(ver) = probe_python_mlx(&py_path) {
+            return EngineAvailabilityDto {
+                engine: LocalEngine::Mlx,
+                installed: true,
+                running: false,
+                version: Some(ver),
+                executable_path: Some(py_path),
+            };
+        }
+    }
+
     EngineAvailabilityDto {
         engine: LocalEngine::Mlx,
-        installed: py_ver.is_some(),
+        installed: false,
         running: false,
-        version: py_ver.clone(),
-        executable_path: if py_ver.is_some() { py_path } else { None },
+        version: None,
+        executable_path: None,
     }
 }
 
@@ -412,25 +544,26 @@ fn infer_nvidia_sku_id(gpus: &[GpuDescriptorDto]) -> Option<String> {
     }
 }
 
-fn infer_nvidia_bandwidth_gbps(gpus: &[GpuDescriptorDto]) -> f64 {
-    let count = gpus.len().max(1) as f64;
-    let first_lower = gpus
-        .first()
-        .map(|g| g.name.to_ascii_lowercase())
-        .unwrap_or_default();
-    let single = if first_lower.contains("5090") {
+fn single_nvidia_bandwidth_gbps(gpu: &GpuDescriptorDto) -> f64 {
+    let lower = gpu.name.to_ascii_lowercase();
+    if lower.contains("5090") {
         1792.0
-    } else if first_lower.contains("a100") && gpus.first().is_some_and(|g| g.total_vram_gb >= 75.0)
-    {
+    } else if lower.contains("a100") && gpu.total_vram_gb >= 75.0 {
         2039.0
-    } else if first_lower.contains("4090") {
+    } else if lower.contains("4090") {
         1008.0
-    } else if first_lower.contains("3090") {
+    } else if lower.contains("3090") {
         936.0
     } else {
         600.0
-    };
-    single * count
+    }
+}
+
+fn infer_nvidia_bandwidth_gbps(gpus: &[GpuDescriptorDto]) -> f64 {
+    if gpus.is_empty() {
+        return 600.0;
+    }
+    gpus.iter().map(single_nvidia_bandwidth_gbps).sum()
 }
 
 pub fn probe_local_device() -> DeviceNodeDto {
@@ -501,15 +634,36 @@ pub fn probe_local_device() -> DeviceNodeDto {
 
     #[cfg(not(target_os = "macos"))]
     {
+        let nvidia_smi_bin = resolve_binary_path("nvidia-smi").unwrap_or_else(|| {
+            #[cfg(target_os = "windows")]
+            {
+                if let Ok(pf) = std::env::var("ProgramFiles") {
+                    let p = PathBuf::from(pf)
+                        .join("NVIDIA Corporation")
+                        .join("NVSMI")
+                        .join("nvidia-smi.exe");
+                    if p.is_file() {
+                        return p.to_string_lossy().to_string();
+                    }
+                }
+                if let Ok(sr) = std::env::var("SystemRoot") {
+                    let p = PathBuf::from(sr).join("System32").join("nvidia-smi.exe");
+                    if p.is_file() {
+                        return p.to_string_lossy().to_string();
+                    }
+                }
+            }
+            "nvidia-smi".to_string()
+        });
         let nvidia_out = run_command_stdout(
-            "nvidia-smi",
+            &nvidia_smi_bin,
             &[
                 "--query-gpu=index,name,memory.total,memory.free,gpu_uuid,driver_version",
                 "--format=csv,noheader,nounits",
             ],
         );
         let apps_out = run_command_stdout(
-            "nvidia-smi",
+            &nvidia_smi_bin,
             &["--query-compute-apps=gpu_uuid,pid", "--format=csv,noheader"],
         );
         let managed_pids: HashSet<u32> = super::discovery::load_persisted_services()
@@ -1016,68 +1170,38 @@ pub fn parse_ssh_docker_info(raw: &str) -> (bool, Option<String>, bool) {
     (true, docker_root, has_nvidia)
 }
 
-pub fn probe_ssh_device_snapshot(
+const SSH_PROBE_SCRIPT: &str = concat!(
+    "uname -s; ",
+    "echo '---GPU---'; ",
+    "nvidia-smi --query-gpu=index,name,memory.total,memory.free,gpu_uuid,driver_version --format=csv,noheader,nounits 2>/dev/null || true; ",
+    "echo '---APPS---'; ",
+    "nvidia-smi --query-compute-apps=gpu_uuid,pid --format=csv,noheader 2>/dev/null || true; ",
+    "echo '---MGD_PIDS---'; ",
+    "for c in $(docker ps -q --filter label=ccs.managed=true 2>/dev/null); do docker top \"$c\" -eo pid 2>/dev/null | tail -n +2; done || true; ",
+    "echo '---MEM---'; ",
+    "awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || sysctl -n hw.memsize 2>/dev/null || true; ",
+    "echo '---DOCKER---'; ",
+    "docker info --format '{{.DockerRootDir}}|{{json .Runtimes}}' 2>/dev/null || echo '__NO_DOCKER_ACCESS__'; ",
+    "echo '---UID---'; ",
+    "printf '%s:%s\\n' \"$(id -u)\" \"$(id -g)\"; ",
+    "echo '---ENG---'; ",
+    "command -v ollama >/dev/null 2>&1 && echo ollama; ",
+    "command -v llama-server >/dev/null 2>&1 && echo llama_cpp; ",
+    "command -v docker >/dev/null 2>&1 && echo docker_cli; ",
+    "command -v podman >/dev/null 2>&1 && echo podman; ",
+    "command -v apptainer >/dev/null 2>&1 && echo apptainer; ",
+    "command -v singularity >/dev/null 2>&1 && echo singularity; ",
+    "command -v nvidia-container-runtime >/dev/null 2>&1 && echo nvidia_container_runtime; ",
+    "command -v nvidia-ctk >/dev/null 2>&1 && echo nvidia_ctk; ",
+    "true"
+);
+
+fn parse_ssh_probe_output(
     device_id: &str,
-    target: &str,
+    clean_target: String,
     display_name_override: Option<&str>,
+    stdout: &str,
 ) -> Result<SshProbeSnapshot, AppError> {
-    let (ssh_host, ssh_port) = parse_ssh_target(target)?;
-    let clean_target = validate_ssh_target(target)?;
-    let script = concat!(
-        "uname -s; ",
-        "echo '---GPU---'; ",
-        "nvidia-smi --query-gpu=index,name,memory.total,memory.free,gpu_uuid,driver_version --format=csv,noheader,nounits 2>/dev/null || true; ",
-        "echo '---APPS---'; ",
-        "nvidia-smi --query-compute-apps=gpu_uuid,pid --format=csv,noheader 2>/dev/null || true; ",
-        "echo '---MGD_PIDS---'; ",
-        "for c in $(docker ps -q --filter label=ccs.managed=true 2>/dev/null); do docker top \"$c\" -eo pid 2>/dev/null | tail -n +2; done || true; ",
-        "echo '---MEM---'; ",
-        "awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || sysctl -n hw.memsize 2>/dev/null || true; ",
-        "echo '---DOCKER---'; ",
-        "docker info --format '{{.DockerRootDir}}|{{json .Runtimes}}' 2>/dev/null || echo '__NO_DOCKER_ACCESS__'; ",
-        "echo '---UID---'; ",
-        "printf '%s:%s\\n' \"$(id -u)\" \"$(id -g)\"; ",
-        "echo '---ENG---'; ",
-        "command -v ollama >/dev/null 2>&1 && echo ollama; ",
-        "command -v llama-server >/dev/null 2>&1 && echo llama_cpp; ",
-        "command -v docker >/dev/null 2>&1 && echo docker_cli; ",
-        "command -v podman >/dev/null 2>&1 && echo podman; ",
-        "command -v apptainer >/dev/null 2>&1 && echo apptainer; ",
-        "command -v singularity >/dev/null 2>&1 && echo singularity; ",
-        "command -v nvidia-container-runtime >/dev/null 2>&1 && echo nvidia_container_runtime; ",
-        "command -v nvidia-ctk >/dev/null 2>&1 && echo nvidia_ctk; ",
-        "true"
-    );
-    let quoted_script = super::ssh_deploy::shell_quote(script);
-    let remote_sh = format!("sh -c {quoted_script}");
-    let mut cmd = Command::new("ssh");
-    cmd.args([
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=5",
-        "-o",
-        "StrictHostKeyChecking=accept-new",
-    ]);
-    if let Some(port) = ssh_port {
-        cmd.args(["-p", &port.to_string()]);
-    }
-    cmd.args([&ssh_host, &remote_sh]);
-    apply_no_window(&mut cmd);
-    let output = cmd
-        .output()
-        .map_err(|e| AppError::Message(classify_ssh_error(&e.to_string(), &clean_target)))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(AppError::Message(if stderr.is_empty() {
-            format!("SSH connection to {clean_target} failed")
-        } else {
-            classify_ssh_error(&stderr, &clean_target)
-        }));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
     let mut section = "os";
     let mut os_raw = String::new();
     let mut gpu_raw = String::new();
@@ -1309,10 +1433,95 @@ pub fn probe_ssh_device_snapshot(
     })
 }
 
-pub fn probe_ssh_device(
+pub async fn probe_ssh_device_snapshot_async(
     device_id: &str,
     target: &str,
     display_name_override: Option<&str>,
-) -> Result<DeviceNodeDto, AppError> {
-    probe_ssh_device_snapshot(device_id, target, display_name_override).map(|s| s.device)
+) -> Result<SshProbeSnapshot, AppError> {
+    let (ssh_host, ssh_port) = parse_ssh_target(target)?;
+    let clean_target = validate_ssh_target(target)?;
+    let quoted_script = super::ssh_deploy::shell_quote(SSH_PROBE_SCRIPT);
+    let remote_sh = format!("sh -c {quoted_script}");
+
+    let mut cmd = tokio::process::Command::new("ssh");
+    cmd.args([
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=5",
+        "-o",
+        "ServerAliveInterval=5",
+        "-o",
+        "ServerAliveCountMax=2",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+    ]);
+    if let Some(port) = ssh_port {
+        cmd.args(["-p", &port.to_string()]);
+    }
+    cmd.args([&ssh_host, &remote_sh])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut wrap = TokioCommandWrap::from(cmd);
+    wrap.wrap(KillOnDrop);
+    #[cfg(unix)]
+    wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+    #[cfg(windows)]
+    {
+        let mut flags = process_wrap::tokio::CreationFlags(Default::default());
+        flags.0 .0 = 0x08000000;
+        wrap.wrap(flags).wrap(process_wrap::tokio::JobObject);
+    }
+
+    let mut child = wrap
+        .spawn()
+        .map_err(|e| AppError::Message(classify_ssh_error(&e.to_string(), &clean_target)))?;
+
+    let stdout_task = child.inner_mut().stdout.take().map(|mut s| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf).await;
+            String::from_utf8_lossy(&buf).to_string()
+        })
+    });
+    let stderr_task = child.inner_mut().stderr.take().map(|mut s| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf).await;
+            String::from_utf8_lossy(&buf).to_string()
+        })
+    });
+
+    let wait_res = tokio::time::timeout(Duration::from_secs(7), Box::into_pin(child.wait())).await;
+    let status = match wait_res {
+        Ok(res) => res.map_err(|e| AppError::Message(format!("SSH probe wait failed: {e}")))?,
+        Err(_) => {
+            return Err(AppError::Message(format!(
+                "SSH probe timed out for {clean_target}"
+            )));
+        }
+    };
+
+    let stdout = match stdout_task {
+        Some(t) => t.await.unwrap_or_default(),
+        None => String::new(),
+    };
+    let stderr = match stderr_task {
+        Some(t) => t.await.unwrap_or_default(),
+        None => String::new(),
+    };
+    if !status.success() {
+        let trimmed = stderr.trim();
+        return Err(AppError::Message(if trimmed.is_empty() {
+            format!("SSH connection to {clean_target} failed")
+        } else if status.code() == Some(255) {
+            classify_ssh_error(trimmed, &clean_target)
+        } else {
+            trimmed.to_string()
+        }));
+    }
+
+    parse_ssh_probe_output(device_id, clean_target, display_name_override, &stdout)
 }

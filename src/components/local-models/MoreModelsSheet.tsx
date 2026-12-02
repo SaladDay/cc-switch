@@ -129,6 +129,8 @@ export function MoreModelsSheet({
             filtered.map((model) => {
               const fitMeta = getFitStatusMeta(model.fitStatus);
               const installedSourceId = model.installedSourceId;
+              const isDiscreteGpu =
+                device?.vendor === "nvidia" || device?.vendor === "amd";
 
               return (
                 <div
@@ -142,7 +144,7 @@ export function MoreModelsSheet({
                       </span>
                       <span
                         className={cn(
-                          "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                          "shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium",
                           fitMeta.badgeClass,
                         )}
                       >
@@ -163,9 +165,14 @@ export function MoreModelsSheet({
                             needed: model.estVramGbAt64k.toFixed(1),
                             available: device.memoryPoolGb.toFixed(1),
                           })
-                        : t("localModels.discover.memoryMetric", {
-                            gb: model.estVramGbAt64k.toFixed(1),
-                          })}
+                        : t(
+                            isDiscreteGpu
+                              ? "localModels.discover.vramMetric"
+                              : "localModels.discover.memoryMetric",
+                            {
+                              gb: model.estVramGbAt64k.toFixed(1),
+                            },
+                          )}
                     </div>
                   </div>
 

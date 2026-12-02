@@ -5305,8 +5305,8 @@
   },
   "localModels": {
     "title": "ローカルモデル",
-    "helpLabel": "Local model help",
-    "helpContent": "Detect models running on this device or remote SSH machines, install recommended coding models with safe context windows, and bind them into your AI coding tools with one click.",
+    "helpLabel": "ローカルモデルのヘルプ",
+    "helpContent": "この端末やリモート SSH マシン上のモデルを検出し、安全なコンテキスト長で推奨コーディングモデルを導入して、AI コーディングツールへワンクリックで接続します。",
     "loading": "ハードウェアとローカルサービスを検出しています...",
     "installed": "インストール済み",
     "recommended": "推奨",
@@ -5366,10 +5366,11 @@
       "frontierLegend": "推奨フロンティア",
       "candidateLegend": "その他の候補",
       "baselineLegend": "クラウド比較",
-      "yAxis": "Coding score",
+      "yAxis": "コーディングスコア",
       "xAxis": "速度 tok/s",
-      "ariaLabel": "Pareto frontier chart comparing coding score and speed",
-      "scoreValue": "スコア {{score}}"
+      "ariaLabel": "コーディングスコアと速度を比較するパレートフロンティアグラフ",
+      "scoreValue": "スコア {{score}}",
+      "pointAriaLabel": "{{name}}、コーディングスコア {{score}}、速度 {{speed}} tok/s"
     },
     "discover": {
       "title": "モデルを探す",
@@ -5381,7 +5382,10 @@
       "scoreMetric": "コーディング {{score}}",
       "speedMetric": "約 {{speed}} tok/s",
       "memoryMetric": "約 {{gb}} GB メモリ",
-      "vramMetric": "約 {{gb}} GB VRAM"
+      "vramMetric": "約 {{gb}} GB VRAM",
+      "emptyUnreachable": "この SSH マシンに接続できません。上のネットワークまたは SSH 設定を確認して更新を押してください。",
+      "emptySshNonNvidia": "リモート SSH デプロイには NVIDIA GPU・Docker・NVIDIA Container Toolkit が必要です。",
+      "detectedVram": "検出された利用可能 VRAM: {{gb}} GB"
     },
     "install": {
       "engineLabel": "ランタイムを選択",
@@ -5397,12 +5401,12 @@
     },
     "deploy": {
       "title": "モデルをデプロイ中",
-      "stagePreparing": "Preparing runtime",
+      "stagePreparing": "ランタイムを準備中",
       "stageInstallingEngine": "ランタイムエンジンをインストール中",
-      "stageDownloading": "Downloading model weights",
-      "stageConfiguring": "Configuring coding context",
-      "stageStarting": "Starting local server",
-      "stageVerifying": "Verifying endpoint",
+      "stageDownloading": "モデル重みをダウンロード中",
+      "stageConfiguring": "コーディング用コンテキストを設定中",
+      "stageStarting": "ローカルサーバーを起動中",
+      "stageVerifying": "エンドポイントを検証中",
       "stageReady": "準備完了",
       "stageFailed": "デプロイに失敗しました",
       "stageCancelled": "デプロイをキャンセルしました",
@@ -5411,17 +5415,22 @@
       "autoBoundLabel": "自動接続済みツール",
       "viewMyModels": "マイモデルを見る",
       "viewProgress": "進捗を見る",
-      "backgroundReadyToast": "バックグラウンドのモデル準備が完了しました"
+      "backgroundReadyToast": "バックグラウンドのモデル準備が完了しました",
+      "readyTitle": "モデルの準備完了",
+      "readyNextStep": "今すぐ応答テストを実行するか、コーディングツールへ接続できます。",
+      "cancelling": "キャンセル中...",
+      "cancelledNotice": "完了前にデプロイがキャンセルされました。稼働中のサービスは残っていません。",
+      "deployingButton": "デプロイ中..."
     },
     "detail": {
-      "engine": "Runtime",
-      "status": "Status",
+      "engine": "ランタイム",
+      "status": "ステータス",
       "contextWindow": "コンテキスト長",
-      "diskSize": "Model size",
+      "diskSize": "モデルサイズ",
       "boundTools": "接続済みツール",
-      "advanced": "Advanced connection info",
-      "endpoint": "Endpoint URL",
-      "servedName": "Model identifier",
+      "advanced": "高度な接続情報",
+      "endpoint": "エンドポイント URL",
+      "servedName": "モデル識別子",
       "sshTarget": "SSH ホスト",
       "gpuIndices": "割り当て GPU",
       "externalGpuInUse": "外部 GPU 使用中"
@@ -5433,36 +5442,37 @@
       "failed": "モデルテストに失敗しました"
     },
     "more": {
-      "title": "All Models",
-      "searchPlaceholder": "Search models...",
-      "filterAll": "All",
-      "filterFitOnly": "Fits my device",
+      "title": "すべてのモデル",
+      "searchPlaceholder": "モデルを検索...",
+      "filterAll": "すべて",
+      "filterFitOnly": "端末に対応",
       "emptySearch": "一致するモデルがありません",
       "memoryNeededVsAvailable": "必要約 {{needed}} GB / 利用可能 {{available}} GB"
     },
     "bind": {
       "title": "{{name}} をツールに接続",
-      "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
+      "autoUpgradeNotice": "コーディングエージェントの途中切断を防ぐため、Ollama のコンテキスト長を自動構成します。",
       "confirm": "接続を適用",
       "success": "ローカルモデルを選択したツールに接続しました",
       "unboundSuccess": "すべてのツールからローカルモデルの接続を解除しました",
       "unsupported": "未対応",
-      "proxyAutoEnableNotice": "プロトコル変換と KV キャッシュ維持のため CC Switch ローカルプロキシ経由で自動接続されます。"
+      "proxyAutoEnableNotice": "プロトコル変換と KV キャッシュ維持のため CC Switch ローカルプロキシ経由で自動接続されます。",
+      "offlineNotice": "新しいツールを接続する前にモデルサービスを起動してください。既存ツールのチェックを外して解除することは可能です。"
     },
     "ssh": {
       "addButton": "SSH マシンを追加",
       "badge": "SSH",
       "remove": "SSH マシンを削除",
       "removeConfirmTitle": "{{name}} を削除しますか？",
-      "removeConfirmMessage": "デバイス一覧からこの SSH マシンを削除します。既存のサービスは別途管理されます。",
+      "removeConfirmMessage": "この SSH マシンをデバイス一覧から削除し、接続中のツールを解除して、CC Switch 管理下のリモートコンテナとサービスを停止・削除します。",
       "removed": "SSH マシンを削除しました",
       "dialogTitle": "SSH マシンを追加",
-      "targetLabel": "SSH target",
+      "targetLabel": "SSH 接続先",
       "targetPlaceholder": "ssh user@gpu-server -p 2222 または user@gpu-server:2222",
       "targetHint": "user@host、user@host:port、ssh://、または ssh コマンドをそのまま貼り付けできます。",
       "unreachableBanner": "この SSH マシンに接続できません。ネットワークや鍵設定を確認して更新してください。",
-      "nameLabel": "Display name (optional)",
-      "namePlaceholder": "Lab GPU server",
+      "nameLabel": "表示名（任意）",
+      "namePlaceholder": "ラボ GPU サーバー",
       "probe": "接続テスト",
       "save": "保存",
       "added": "リモートマシンを追加しました",
@@ -5472,7 +5482,9 @@
       "registryMirrorLabel": "コンテナレジストリミラー",
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace ミラーURL",
-      "hfEndpointPlaceholder": "https://hf-mirror.com"
+      "hfEndpointPlaceholder": "https://hf-mirror.com",
+      "keyAuthHint": "SSH 鍵で非対話接続します（ssh-copy-id または ~/.ssh/config を設定してください）。",
+      "removeAffectedServices": "このマシン上の {{count}} 件のリモートサービスも停止・削除されます: {{names}}"
     },
     "errors": {
       "loadFailed": "ローカルモデルの読み込みに失敗しました",
@@ -5480,9 +5492,39 @@
     },
     "remove": {
       "title": "{{name}} を削除",
-      "message": "This disconnects the model from your tools and removes it from your managed list.",
+      "message": "ツールからこのモデルを切断し、管理一覧から削除します。",
       "deleteWeights": "ダウンロード済みのモデルファイルも削除",
-      "success": "ローカルモデルを削除しました"
+      "success": "ローカルモデルを削除しました",
+      "boundToolsWarning": "現在の接続先: {{tools}}。削除すると切断されます。",
+      "deleteWeightsWithSize": "ダウンロード済みのローカルモデルファイルも削除する（約 {{gb}} GB）"
+    },
+    "start": {
+      "success": "モデルサービスを起動しました"
+    },
+    "stop": {
+      "confirmTitle": "{{name}} を停止しますか？",
+      "confirmMessage": "停止すると接続中のツール（{{tools}}）も切断されます。再度使うには再接続が必要です。",
+      "success": "モデルサービスを停止しました",
+      "disconnectedSuccess": "モデルを停止し、{{tools}} を切断しました"
+    },
+    "errorGuide": {
+      "technicalDetails": "技術詳細を表示",
+      "windowsDllTitle": "Windows ランタイムライブラリが不足しています",
+      "windowsDllHint": "Microsoft Visual C++ 再頒布可能パッケージ（GPU 利用時は Vulkan Runtime も）をインストールして再試行してください。",
+      "diskFullTitle": "ディスク空き容量が不足しています",
+      "diskFullHint": "空き容量を確保するか、詳細設定で十分な容量のあるキャッシュ先を指定してください。",
+      "sshTitle": "SSH 接続または鍵認証に失敗しました",
+      "sshHint": "SSH 鍵認証（ssh-copy-id / ~/.ssh/config）、ホスト・ポート、ファイアウォールを確認してください。",
+      "dockerTitle": "リモート Docker NVIDIA ランタイムが利用できません",
+      "dockerHint": "ホストに Docker と NVIDIA Container Toolkit（nvidia-ctk）があり、SSH ユーザーが docker を実行できるか確認してください。",
+      "vramTitle": "GPU VRAM が不足しています",
+      "vramHint": "GPU メモリを空けるか、より軽い量子化レシピや小さいモデルを選択してください。",
+      "engineMissingTitle": "ローカルエンジンが準備できていません",
+      "engineMissingHint": "選択したエンジンをインストール・起動するか、自動導入される llama.cpp レシピに切り替えてください。",
+      "networkTitle": "モデルダウンロード中のネットワークエラー",
+      "networkHint": "通信・プロキシ・HuggingFace ミラー設定を確認して再試行してください（途中再開に対応）。",
+      "cancelledHint": "ユーザー操作によりデプロイがキャンセルされました。",
+      "genericHint": "下の技術詳細を確認して再試行してください。"
     }
   }
 }

@@ -5305,13 +5305,13 @@
   },
   "localModels": {
     "title": "Lokale Modelle",
-    "helpLabel": "Local model help",
-    "helpContent": "Detect models running on this device or remote SSH machines, install recommended coding models with safe context windows, and bind them into your AI coding tools with one click.",
+    "helpLabel": "Hilfe zu lokalen Modellen",
+    "helpContent": "Erkennt lokale oder per SSH angebundene Modelle, installiert empfohlene Coding-Modelle mit sicherem Kontextfenster und verbindet sie mit einem Klick mit Ihren KI-Coding-Tools.",
     "loading": "Hardware und lokale Dienste werden erkannt...",
     "installed": "Installiert",
     "recommended": "Empfohlen",
-    "paretoBadge": "Top Pick",
-    "keepAlive": "Keep running when app closes",
+    "paretoBadge": "Top-Wahl",
+    "keepAlive": "Beim Schließen der App weiterlaufen lassen",
     "tabs": {
       "discover": "Entdecken",
       "myModels": "Meine Modelle"
@@ -5355,21 +5355,22 @@
       "reconnectTunnel": "Tunnel neu verbinden",
       "stop": "Stoppen",
       "remove": "Entfernen",
-      "details": "Details"
+      "details": "Details anzeigen"
     },
     "myModels": {
       "title": "Meine Modelle",
       "empty": "Noch keine lokalen Modelle erkannt. Installiere ein empfohlenes Modell unter Entdecken."
     },
     "pareto": {
-      "title": "Speed & Quality Frontier",
-      "frontierLegend": "Recommended frontier",
-      "candidateLegend": "Other options",
+      "title": "Tempo- & Qualitätsgrenze",
+      "frontierLegend": "Empfohlene Frontier",
+      "candidateLegend": "Weitere Optionen",
       "baselineLegend": "Cloud-Referenz",
-      "yAxis": "Coding score",
+      "yAxis": "Coding-Wert",
       "xAxis": "Tempo tok/s",
-      "ariaLabel": "Pareto frontier chart comparing coding score and speed",
-      "scoreValue": "Punkte {{score}}"
+      "ariaLabel": "Pareto-Diagramm zum Vergleich von Coding-Wert und Geschwindigkeit",
+      "scoreValue": "Punkte {{score}}",
+      "pointAriaLabel": "{{name}}, Coding-Wert {{score}}, Geschwindigkeit {{speed}} Token/s"
     },
     "discover": {
       "title": "Modelle entdecken",
@@ -5379,12 +5380,15 @@
       "detectedMemory": "Erkannter verfügbarer Speicher: {{gb}} GB",
       "moreCount": "Alle {{count}} Modelle",
       "scoreMetric": "Coding {{score}}",
-      "speedMetric": "~{{speed}} tok/s",
+      "speedMetric": "~{{speed}} Token/s",
       "memoryMetric": "~{{gb}} GB RAM",
-      "vramMetric": "~{{gb}} GB VRAM"
+      "vramMetric": "~{{gb}} GB VRAM",
+      "emptyUnreachable": "Verbindung zu diesem SSH-Rechner fehlgeschlagen. Netzwerk oder SSH prüfen und oben auf Aktualisieren klicken.",
+      "emptySshNonNvidia": "Remote-SSH-Bereitstellung erfordert eine NVIDIA-GPU mit Docker und NVIDIA Container Toolkit.",
+      "detectedVram": "Erkannter verfügbarer VRAM: {{gb}} GB"
     },
     "install": {
-      "engineLabel": "Choose runtime",
+      "engineLabel": "Laufzeitumgebung wählen",
       "autoInstallEngine": "Installiert {{engine}} automatisch",
       "requiresManualEngine": "{{engine}} zuerst installieren",
       "requiresManualEngineHint": "Installiere zuerst {{engine}} auf diesem Gerät oder wähle llama.cpp (automatisch eingerichtet).",
@@ -5392,36 +5396,41 @@
       "memoryBudget": "Benötigt ~{{needed}} GB / {{available}} GB verfügbar",
       "sshContainerHint": "Startet in einem GPU-Container auf dem SSH-Rechner und verbindet über einen lokalen Tunnel.",
       "sshRemoteHint": "Wird auf dem SSH-Rechner bereitgestellt und über einen lokalen Tunnel verbunden.",
-      "bindAfterInstall": "Connect to tools automatically",
-      "startDeploy": "Install & start"
+      "bindAfterInstall": "Automatisch mit Tools verbinden",
+      "startDeploy": "Installieren & starten"
     },
     "deploy": {
-      "title": "Deploying Model",
-      "stagePreparing": "Preparing runtime",
+      "title": "Modell wird bereitgestellt",
+      "stagePreparing": "Laufzeit wird vorbereitet",
       "stageInstallingEngine": "Laufzeit-Engine wird installiert",
-      "stageDownloading": "Downloading model weights",
-      "stageConfiguring": "Configuring coding context",
-      "stageStarting": "Starting local server",
-      "stageVerifying": "Verifying endpoint",
-      "stageReady": "Ready to use",
+      "stageDownloading": "Modellgewichte werden geladen",
+      "stageConfiguring": "Coding-Kontext wird eingerichtet",
+      "stageStarting": "Lokaler Server startet",
+      "stageVerifying": "Endpunkt wird geprüft",
+      "stageReady": "Einsatzbereit",
       "stageFailed": "Bereitstellung fehlgeschlagen",
       "stageCancelled": "Bereitstellung abgebrochen",
-      "cancel": "Cancel deploy",
+      "cancel": "Bereitstellung abbrechen",
       "retry": "Erneut versuchen",
       "autoBoundLabel": "Automatisch verbunden mit",
       "viewMyModels": "Meine Modelle anzeigen",
       "viewProgress": "Fortschritt anzeigen",
-      "backgroundReadyToast": "Modellbereitstellung abgeschlossen und einsatzbereit"
+      "backgroundReadyToast": "Modellbereitstellung abgeschlossen und einsatzbereit",
+      "readyTitle": "Modell bereit",
+      "readyNextStep": "Sie können jetzt eine Testanfrage senden oder das Modell mit Ihren Coding-Tools verbinden.",
+      "cancelling": "Wird abgebrochen...",
+      "cancelledNotice": "Bereitstellung vor Abschluss abgebrochen. Es läuft kein Modelldienst mehr.",
+      "deployingButton": "Wird bereitgestellt..."
     },
     "detail": {
-      "engine": "Runtime",
+      "engine": "Laufzeit",
       "status": "Status",
       "contextWindow": "Kontextfenster",
-      "diskSize": "Model size",
+      "diskSize": "Modellgröße",
       "boundTools": "Verbundene Tools",
-      "advanced": "Advanced connection info",
-      "endpoint": "Endpoint URL",
-      "servedName": "Model identifier",
+      "advanced": "Erweiterte Verbindungsdaten",
+      "endpoint": "Endpunkt-URL",
+      "servedName": "Modellkennung",
       "sshTarget": "SSH-Host",
       "gpuIndices": "Zugewiesene GPUs",
       "externalGpuInUse": "Externe GPU-Auslastung"
@@ -5433,46 +5442,49 @@
       "failed": "Modelltest fehlgeschlagen"
     },
     "more": {
-      "title": "All Models",
-      "searchPlaceholder": "Search models...",
-      "filterAll": "All",
-      "filterFitOnly": "Fits my device",
+      "title": "Alle Modelle",
+      "searchPlaceholder": "Modelle durchsuchen...",
+      "filterAll": "Alle",
+      "filterFitOnly": "Passend für Gerät",
       "emptySearch": "Keine passenden Modelle",
       "memoryNeededVsAvailable": "Benötigt ~{{needed}} GB / {{available}} GB verfügbar"
     },
     "bind": {
       "title": "{{name}} mit Tools verbinden",
-      "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
+      "autoUpgradeNotice": "Das Ollama-Kontextfenster wird automatisch vergrößert, damit Coding-Agenten nicht vorzeitig abschneiden.",
       "confirm": "Verbindungen anwenden",
-      "success": "Connected local model to selected tools",
+      "success": "Lokales Modell mit ausgewählten Tools verbunden",
       "unboundSuccess": "Lokales Modell von allen Tools getrennt",
       "unsupported": "Noch nicht unterstützt",
-      "proxyAutoEnableNotice": "Wird automatisch über den lokalen CC Switch Proxy zur Protokollübersetzung und KV-Cache-Erhaltung geleitet."
+      "proxyAutoEnableNotice": "Wird automatisch über den lokalen CC Switch Proxy zur Protokollübersetzung und KV-Cache-Erhaltung geleitet.",
+      "offlineNotice": "Starten Sie den Modelldienst, bevor Sie neue Tools verbinden. Bestehende Verknüpfungen können weiterhin getrennt werden."
     },
     "ssh": {
-      "addButton": "Add SSH machine",
+      "addButton": "SSH-Rechner hinzufügen",
       "badge": "SSH",
-      "remove": "Remove SSH machine",
+      "remove": "SSH-Rechner entfernen",
       "removeConfirmTitle": "{{name}} entfernen?",
-      "removeConfirmMessage": "Entfernt diesen SSH-Rechner aus der Geräteliste. Bereits bereitgestellte Modelle bleiben separat bestehen.",
+      "removeConfirmMessage": "Entfernt den SSH-Rechner aus Ihrer Liste, trennt verbundene Tools und stoppt sowie löscht verwaltete Container und Dienste darauf.",
       "removed": "SSH-Rechner entfernt",
-      "dialogTitle": "Add SSH Machine",
-      "targetLabel": "SSH target",
+      "dialogTitle": "SSH-Rechner hinzufügen",
+      "targetLabel": "SSH-Ziel",
       "targetPlaceholder": "ssh user@gpu-server -p 2222 oder user@gpu-server:2222",
       "targetHint": "Unterstützt user@host, user@host:port, ssh:// oder einen kompletten ssh-Befehl.",
       "unreachableBanner": "Dieser SSH-Rechner ist nicht erreichbar. Netzwerk oder SSH-Schlüssel prüfen und aktualisieren.",
-      "nameLabel": "Display name (optional)",
-      "namePlaceholder": "Lab GPU server",
-      "probe": "Test connection",
-      "save": "Save machine",
-      "added": "Added remote machine",
+      "nameLabel": "Anzeigename (optional)",
+      "namePlaceholder": "Labor-GPU-Server",
+      "probe": "Verbindung testen",
+      "save": "Rechner speichern",
+      "added": "Remote-Rechner hinzugefügt",
       "advanced": "Erweiterter Speicher & Mirror (optional)",
       "cacheDirLabel": "Entferntes Cache-Verzeichnis",
       "cacheDirPlaceholder": "/data/hf-cache",
       "registryMirrorLabel": "Container-Registry-Mirror",
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace-Mirror-Endpunkt",
-      "hfEndpointPlaceholder": "https://hf-mirror.com"
+      "hfEndpointPlaceholder": "https://hf-mirror.com",
+      "removeAffectedServices": "{{count}} Remote-Dienst(e) auf diesem Rechner werden gestoppt und entfernt: {{names}}",
+      "keyAuthHint": "Verbindet nicht-interaktiv per SSH-Schlüssel (ssh-copy-id oder ~/.ssh/config konfigurieren)."
     },
     "errors": {
       "loadFailed": "Lokale Modelle konnten nicht geladen werden",
@@ -5480,9 +5492,39 @@
     },
     "remove": {
       "title": "{{name}} entfernen",
-      "message": "This disconnects the model from your tools and removes it from your managed list.",
-      "deleteWeights": "Also delete downloaded local model files",
-      "success": "Removed local model"
+      "message": "Trennt das Modell von Ihren Tools und entfernt es aus der verwalteten Liste.",
+      "deleteWeights": "Heruntergeladene lokale Modelldateien ebenfalls löschen",
+      "success": "Lokales Modell entfernt",
+      "boundToolsWarning": "Derzeit verbunden mit: {{tools}}. Wird beim Entfernen getrennt.",
+      "deleteWeightsWithSize": "Heruntergeladene lokale Modelldateien ebenfalls löschen (~{{gb}} GB)"
+    },
+    "start": {
+      "success": "Modelldienst gestartet"
+    },
+    "stop": {
+      "confirmTitle": "{{name}} stoppen?",
+      "confirmMessage": "Beim Stoppen werden auch die verbundenen Tools ({{tools}}) getrennt.",
+      "success": "Modelldienst gestoppt",
+      "disconnectedSuccess": "Modelldienst gestoppt und {{tools}} getrennt"
+    },
+    "errorGuide": {
+      "technicalDetails": "Technische Details anzeigen",
+      "windowsDllTitle": "Fehlende Windows-Laufzeitbibliothek",
+      "windowsDllHint": "Installieren Sie Microsoft Visual C++ Redistributable (sowie Vulkan Runtime für GPU) und versuchen Sie es erneut.",
+      "diskFullTitle": "Nicht genügend Speicherplatz",
+      "diskFullHint": "Geben Sie Speicherplatz frei oder wählen Sie ein größeres Cache-Verzeichnis.",
+      "sshTitle": "SSH-Verbindung oder Schlüsselanmeldung fehlgeschlagen",
+      "sshHint": "Prüfen Sie SSH-Schlüssel (ssh-copy-id / ~/.ssh/config), Hostadresse und Firewall.",
+      "dockerTitle": "Remote-Docker NVIDIA-Laufzeit nicht verfügbar",
+      "dockerHint": "Stellen Sie sicher, dass Docker und NVIDIA Container Toolkit (nvidia-ctk) installiert und für den SSH-Benutzer zugänglich sind.",
+      "vramTitle": "Zu wenig GPU-VRAM",
+      "vramHint": "Geben Sie GPU-Speicher frei oder wählen Sie eine kleinere Quantisierung bzw. ein kleineres Modell.",
+      "engineMissingTitle": "Lokale Engine nicht bereit",
+      "engineMissingHint": "Starten/installieren Sie die Engine oder wechseln Sie zur integrierten llama.cpp-Option.",
+      "networkTitle": "Netzwerkfehler beim Modell-Download",
+      "networkHint": "Prüfen Sie Internet, Proxy oder HuggingFace-Mirror und versuchen Sie es erneut; Downloads setzen fort.",
+      "cancelledHint": "Die Bereitstellung wurde auf Benutzeranfrage abgebrochen.",
+      "genericHint": "Prüfen Sie die technischen Details unten oder versuchen Sie es erneut."
     }
   }
 }

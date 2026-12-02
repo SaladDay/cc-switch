@@ -10,6 +10,7 @@ interface DiscoverModelsListProps {
   models: DiscoverModel[];
   activeDevice?: DeviceNode;
   hoveredModelId: string | null;
+  deployingModelIds?: Set<string>;
   onHoverModel: (modelId: string | null) => void;
   onSelectInstall: (model: DiscoverModel) => void;
   onManageInstalled: (sourceId: string) => void;
@@ -25,6 +26,7 @@ export function DiscoverModelsList({
   models,
   activeDevice,
   hoveredModelId,
+  deployingModelIds,
   onHoverModel,
   onSelectInstall,
   onManageInstalled,
@@ -34,6 +36,13 @@ export function DiscoverModelsList({
   const { t } = useTranslation();
   const isDiscreteGpu =
     activeDevice?.vendor === "nvidia" || activeDevice?.vendor === "amd";
+  const isUnreachableSsh = Boolean(activeDevice && !activeDevice.reachable);
+  const isSshNonNvidia = Boolean(
+    activeDevice &&
+      activeDevice.reachable &&
+      activeDevice.kind === "ssh" &&
+      activeDevice.vendor !== "nvidia",
+  );
 
   const frontierIds = useMemo(
     () => new Set(extractParetoFrontier(models).map((p) => p.modelId)),
@@ -81,24 +90,35 @@ export function DiscoverModelsList({
       {runnable.length === 0 ? (
         <div className="space-y-3 px-4 py-8 text-center">
           <p className="text-body text-fg-2">
-            {t("localModels.discover.empty")}
+            {isUnreachableSsh
+              ? t("localModels.discover.emptyUnreachable")
+              : isSshNonNvidia
+                ? t("localModels.discover.emptySshNonNvidia")
+                : t("localModels.discover.empty")}
           </p>
-          {activeDevice && (
+          {activeDevice && !isUnreachableSsh && !isSshNonNvidia && (
             <p className="text-caption tabular-nums text-fg-3">
-              {t("localModels.discover.detectedMemory", {
-                gb: formatCompactNumber(activeDevice.memoryPoolGb),
-              })}
+              {t(
+                isDiscreteGpu
+                  ? "localModels.discover.detectedVram"
+                  : "localModels.discover.detectedMemory",
+                {
+                  gb: formatCompactNumber(activeDevice.memoryPoolGb),
+                },
+              )}
             </p>
           )}
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            {onOpenAddSsh && (
+            {onOpenAddSsh && !isUnreachableSsh && (
               <Button variant="solid" size="compact" onClick={onOpenAddSsh}>
                 {t("localModels.ssh.addButton")}
               </Button>
             )}
-            <Button variant="neutral" size="compact" onClick={onOpenMore}>
-              {t("localModels.discover.moreButton")}
-            </Button>
+            {!isUnreachableSsh && !isSshNonNvidia && (
+              <Button variant="neutral" size="compact" onClick={onOpenMore}>
+                {t("localModels.discover.moreButton")}
+              </Button>
+            )}
           </div>
         </div>
       ) : (
@@ -107,6 +127,7 @@ export function DiscoverModelsList({
             const isHovered = hoveredModelId === model.modelId;
             const installedSourceId = model.installedSourceId;
             const isSweetSpotCta = model.modelId === sweetSpotModelId;
+            const isDeploying = deployingModelIds?.has(model.modelId) ?? false;
 
             return (
               <div
@@ -126,7 +147,7 @@ export function DiscoverModelsList({
                     className={cn(
                       "h-2 w-2 shrink-0 rounded-full",
                       frontierIds.has(model.modelId)
-                        ? "bg-fg-1"
+                        ? "bg-action"
                         : "bg-fg-3 opacity-55",
                     )}
                   />
@@ -152,6 +173,10 @@ export function DiscoverModelsList({
                       )}
                     </div>
                     <div className="text-caption tabular-nums text-fg-2">
+                      {t("localModels.discover.scoreMetric", {
+                        score: model.codingScore.toFixed(1),
+                      })}{" "}
+                      ·{" "}
                       {t("localModels.discover.speedMetric", {
                         speed: Math.round(model.estDecodeTokS),
                       })}{" "}
@@ -176,6 +201,15 @@ export function DiscoverModelsList({
                     data-testid={`manage-model-${model.modelId}`}
                   >
                     {t("localModels.actions.manage")}
+                  </Button>
+                ) : isDeploying ? (
+                  <Button
+                    variant="neutral"
+                    size="compact"
+                    disabled
+                    data-testid={`deploying-model-${model.modelId}`}
+                  >
+                    {t("localModels.deploy.deployingButton")}
                   </Button>
                 ) : (
                   <Button

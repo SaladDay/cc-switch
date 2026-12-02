@@ -142,6 +142,7 @@ export function MyModelsList({
                           className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-3"
                         >
                           {t("localModels.ssh.badge")}
+                          {service.sshTarget ? ` · ${service.sshTarget}` : ""}
                         </span>
                       )}
                       <span
@@ -163,7 +164,7 @@ export function MyModelsList({
                             key={binding.appType}
                             type="button"
                             onClick={() => onNavigateToApp(binding.appType)}
-                            className="inline-flex items-center rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-2 transition-colors hover:bg-selected hover:text-fg-1"
+                            className="inline-flex items-center rounded-full border border-border bg-subtle px-2.5 py-0.5 text-[11px] font-medium text-fg-2 transition-colors hover:border-border-strong hover:bg-selected hover:text-fg-1"
                           >
                             {TOOL_LABELS[binding.appType]}
                           </button>

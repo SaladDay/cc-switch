@@ -593,6 +593,16 @@ fn convert_message_to_openai(
                 } else {
                     msg["content"] = json!(content_parts);
                 }
+            } else if content_parts
+                .iter()
+                .all(|part| part.get("type").and_then(|t| t.as_str()) == Some("text"))
+            {
+                let joined = content_parts
+                    .iter()
+                    .filter_map(|part| part.get("text").and_then(|t| t.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                msg["content"] = Value::String(joined);
             } else {
                 msg["content"] = json!(content_parts);
             }
@@ -716,11 +726,19 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
     let mut content = Vec::new();
     let mut has_tool_use = false;
 
-    // DeepSeek provider 会把思考内容放在 message.reasoning_content。
-    if let Some(reasoning_content) = message.get("reasoning_content").and_then(|r| r.as_str()) {
-        if !reasoning_content.is_empty() {
-            content.push(json!({"type": "thinking", "thinking": reasoning_content}));
-        }
+    // DeepSeek provider 会把思考内容放在 message.reasoning_content，部分 OpenAI-compatible 引擎用 message.reasoning。
+    if let Some(reasoning_content) = message
+        .get("reasoning_content")
+        .and_then(|r| r.as_str())
+        .filter(|r| !r.is_empty())
+        .or_else(|| {
+            message
+                .get("reasoning")
+                .and_then(|r| r.as_str())
+                .filter(|r| !r.is_empty())
+        })
+    {
+        content.push(json!({"type": "thinking", "thinking": reasoning_content}));
     }
 
     // 文本/拒绝内容。正文开头内联的 <think>/<thinking> 块（DeepSeek 系、MiniMax M3 等
@@ -2672,6 +2690,63 @@ mod tests {
         assert_eq!(
             run_tool_choice(json!({"type": "tool", "name": "search"})),
             json!({"type": "function", "function": {"name": "search"}}),
+        );
+    }
+
+    #[test]
+    fn anthropic_to_openai_collapses_all_text_blocks_and_preserves_multimodal() {
+        let multi_text = json!({
+            "model": "local",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "<system-reminder>ctx</system-reminder>"},
+                    {"type": "text", "text": "Fix the bug"}
+                ]
+            }]
+        });
+        let converted = anthropic_to_openai_with_reasoning_content(multi_text, false).unwrap();
+        assert_eq!(
+            converted["messages"][0]["content"],
+            json!("<system-reminder>ctx</system-reminder>\n\nFix the bug")
+        );
+
+        let mixed = json!({
+            "model": "local",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "See image"},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}
+                ]
+            }]
+        });
+        let mixed_out = anthropic_to_openai_with_reasoning_content(mixed, false).unwrap();
+        assert!(mixed_out["messages"][0]["content"].is_array());
+    }
+
+    #[test]
+    fn openai_to_anthropic_falls_back_to_reasoning_field() {
+        let resp = json!({
+            "id": "r1",
+            "model": "local",
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "reasoning": "trace thought",
+                    "content": "final answer"
+                },
+                "finish_reason": "stop"
+            }]
+        });
+        let converted = openai_to_anthropic(resp).unwrap();
+        assert_eq!(
+            converted["content"][0],
+            json!({"type": "thinking", "thinking": "trace thought"})
+        );
+        assert_eq!(
+            converted["content"][1],
+            json!({"type": "text", "text": "final answer"})
         );
     }
 }

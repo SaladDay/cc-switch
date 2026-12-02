@@ -19,8 +19,9 @@ use crate::local_models::catalog::{
     discover_models_for_device, find_recipe, CatalogLaunchTemplate, CATALOG,
 };
 use crate::local_models::discovery::{
-    build_no_proxy_client, load_persisted_services, parse_ollama_num_ctx_from_show, probe_ollama,
-    probe_openai_compat, upsert_persisted_service, PersistedServiceRecord,
+    build_no_proxy_client, load_persisted_services, ollama_tag_matches,
+    parse_ollama_num_ctx_from_show, probe_ollama, probe_openai_compat, update_persisted_services,
+    upsert_persisted_service, PersistedServiceRecord,
 };
 use crate::local_models::domain::{
     calc_vram_budget_from_gpus, compute_pareto_frontier_ids, compute_safe_auto_context,
@@ -29,18 +30,18 @@ use crate::local_models::domain::{
     SourceId, VramBudgetParams, GIB_BYTES,
 };
 use crate::local_models::engine_installer::{
-    ensure_local_engine_ready, ensure_portable_llama_server, managed_llama_cpp_dir,
-    managed_llama_server_path, managed_mlx_python_path, managed_venv_dir, parse_macos_scutil_proxy,
-    parse_windows_proxy_server, select_llama_cpp_asset, truncate_tail_utf8, ArchiveKind,
-    SystemProxyEnv, LLAMA_CPP_RELEASE_TAG,
+    ensure_local_engine_ready, ensure_portable_llama_server, extract_tar_gz_archive_blocking,
+    extract_zip_archive, managed_llama_cpp_dir, managed_llama_server_path, managed_mlx_python_path,
+    managed_venv_dir, parse_macos_scutil_proxy, parse_windows_proxy_server, select_llama_cpp_asset,
+    truncate_tail_utf8, ArchiveKind, SystemProxyEnv, LLAMA_CPP_RELEASE_TAG,
 };
 use crate::local_models::gguf_downloader::{
     download_gguf_recipe, glob_match_ci, validate_safe_rel_path,
 };
 use crate::local_models::hardware::{
-    classify_ssh_error, parse_nvidia_smi_csv, parse_nvidia_smi_probe,
+    classify_ssh_error, load_nodes_state, parse_nvidia_smi_csv, parse_nvidia_smi_probe,
     parse_nvidia_smi_probe_excluding_pids, parse_ssh_docker_info, parse_ssh_target,
-    probe_ssh_device_snapshot,
+    probe_ssh_device_snapshot_async, update_nodes_state,
 };
 use crate::local_models::provider_upsert::{
     apply_bindings_for_service, build_local_provider_payload, local_bind_capability,
@@ -190,7 +191,7 @@ fn pareto_frontier_eliminates_dominated_points() {
 #[test]
 fn embedded_catalog_loads_and_scores_device() {
     assert_eq!(CATALOG.stats.model_count, 16);
-    assert!(CATALOG.stats.models_supporting_1m_context >= 4);
+    assert!(CATALOG.stats.models_supporting_1m_context >= 3);
 
     let device = DeviceNodeDto {
         device_id: "local".to_string(),
@@ -1331,6 +1332,8 @@ fn catalog_parses_launch_templates_and_ssh_deploy_builds_safe_loopback_commands(
         container_name: container_name.clone(),
         remote_port: None,
         context_tokens: 65_536,
+        native_max_tokens: None,
+        extension_method: None,
         gpu_indices: vec![1, 2],
         gpu_uuids: vec!["GPU-uuid-1".to_string(), "GPU-uuid-2".to_string()],
         hf_cache_host_dir: Some("/data/hf-cache".to_string()),
@@ -1380,6 +1383,8 @@ fn catalog_parses_launch_templates_and_ssh_deploy_builds_safe_loopback_commands(
         container_name,
         remote_port: Some(39124),
         context_tokens: 65_536,
+        native_max_tokens: None,
+        extension_method: None,
         gpu_indices: vec![0],
         gpu_uuids: Vec::new(),
         hf_cache_host_dir: None,
@@ -1846,8 +1851,9 @@ async fn real_e2e_portable_llama_server_download_gguf_and_proxy_infer() {
 #[tokio::test]
 async fn real_e2e_ssh_zju_a100_2_probe_gpu_guard_and_loopback_tunnel() {
     let target = "zju_a100_2";
-    let snapshot = probe_ssh_device_snapshot("ssh-e2e", target, Some(target))
-        .expect("probe_ssh_device_snapshot(zju_a100_2) succeeds");
+    let snapshot = probe_ssh_device_snapshot_async("ssh-e2e", target, Some(target))
+        .await
+        .expect("probe_ssh_device_snapshot_async(zju_a100_2) succeeds");
     let dev = snapshot.device;
     assert!(dev.reachable);
     assert!(snapshot.docker_accessible);
@@ -2266,6 +2272,8 @@ fn docker_args_hardening_sets_tmp_home_filters_loopback_proxy_and_clamps_util() 
         container_name: "ccs-vllm-test".to_string(),
         remote_port: None,
         context_tokens: 65_536,
+        native_max_tokens: None,
+        extension_method: None,
         gpu_indices: vec![0],
         gpu_uuids: Vec::new(),
         hf_cache_host_dir: None,
@@ -2506,5 +2514,400 @@ fn opencode_remove_provider_clears_matching_default_model() {
     assert_eq!(
         crate::opencode_config::get_default_model().expect("get default"),
         None
+    );
+}
+
+#[test]
+fn catalog_stats_parsers_and_yarn_flags_are_valid() {
+    assert_eq!(CATALOG.stats.model_count, CATALOG.models.len());
+    assert_eq!(CATALOG.stats.recipe_count, CATALOG.recipes.len());
+    assert_eq!(CATALOG.stats.benchmark_count, CATALOG.benchmarks.len());
+    assert_eq!(CATALOG.stats.recipe_count, 44);
+    assert_eq!(CATALOG.stats.benchmark_count, 9);
+
+    let valid_vllm_tool_parsers = ["hermes", "mistral", "llama4_pythonic", "qwen3_coder"];
+    let valid_sglang_tool_parsers = ["qwen25", "qwen3_coder", "llama3", "deepseekv3"];
+    let valid_sglang_reasoning_parsers = ["qwen3", "deepseek-r1"];
+    let valid_vllm_mlx_reasoning_parsers = ["qwen3", "deepseek_r1"];
+
+    for recipe in CATALOG.recipes.values() {
+        let Some(lt) = &recipe.launch_template else {
+            continue;
+        };
+        if let Some(parser) = lt.tool_call_parser.as_deref() {
+            match recipe.engine {
+                LocalEngine::Vllm => assert!(
+                    valid_vllm_tool_parsers.contains(&parser),
+                    "unexpected vllm parser '{parser}' in {}",
+                    recipe.recipe_id
+                ),
+                LocalEngine::Sglang => assert!(
+                    valid_sglang_tool_parsers.contains(&parser),
+                    "unexpected sglang parser '{parser}' in {}",
+                    recipe.recipe_id
+                ),
+                _ => {}
+            }
+        }
+        if let Some(rp) = lt.reasoning_parser.as_deref() {
+            match recipe.engine {
+                LocalEngine::Sglang => assert!(
+                    valid_sglang_reasoning_parsers.contains(&rp),
+                    "unexpected sglang reasoning parser '{rp}' in {}",
+                    recipe.recipe_id
+                ),
+                LocalEngine::Vllm | LocalEngine::Mlx => assert!(
+                    valid_vllm_mlx_reasoning_parsers.contains(&rp),
+                    "unexpected reasoning parser '{rp}' in {}",
+                    recipe.recipe_id
+                ),
+                _ => {}
+            }
+        }
+    }
+
+    let devstral = find_recipe("devstral-small-24b", "vllm-4bit").expect("devstral recipe");
+    assert!((devstral.artifact.weight_gb - 44.0).abs() < 0.2);
+    let devstral_lt = devstral.launch_template.as_ref().expect("lt");
+    assert!(devstral_lt
+        .extra_args
+        .contains(&"--tokenizer-mode".to_string()));
+    assert!(devstral_lt.extra_args.contains(&"mistral".to_string()));
+
+    let glm = find_recipe("glm-4-32b-coder", "sglang-4bit").expect("glm recipe");
+    assert_eq!(glm.artifact.disk_download_gb(), 60.7);
+    assert_eq!(
+        glm.launch_template
+            .as_ref()
+            .and_then(|lt| lt.tool_call_parser.as_deref()),
+        None
+    );
+
+    let vllm_yarn_args = build_docker_run_args(&RemoteDockerLaunchSpec {
+        source_id: "ccs-local:vllm-ssh-qwen25-32b".to_string(),
+        engine: LocalEngine::Vllm,
+        model_repo: "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ".to_string(),
+        container_name: "ccs-vllm-yarn".to_string(),
+        remote_port: None,
+        context_tokens: 65_536,
+        native_max_tokens: Some(32_768),
+        extension_method: Some("yarn".to_string()),
+        gpu_indices: vec![0],
+        gpu_uuids: Vec::new(),
+        hf_cache_host_dir: None,
+        remote_uid_gid: Some((1000, 1000)),
+        hf_endpoint: None,
+        http_proxy: None,
+        hf_token: None,
+        registry_mirror: None,
+        gpu_memory_utilization: Some(0.85),
+        launch_template: None,
+    })
+    .expect("vllm yarn args");
+    assert!(vllm_yarn_args.contains(&"VLLM_ALLOW_LONG_MAX_MODEL_LEN=1".to_string()));
+    assert!(vllm_yarn_args
+        .windows(2)
+        .any(|w| w[0] == "--rope-scaling" && w[1].contains("\"rope_type\":\"yarn\"")));
+    assert!(vllm_yarn_args.contains(&"USER=ccs".to_string()));
+    assert!(vllm_yarn_args.contains(&"LOGNAME=ccs".to_string()));
+    assert!(vllm_yarn_args.contains(&"TORCHINDUCTOR_CACHE_DIR=/tmp/inductor".to_string()));
+    assert!(vllm_yarn_args.contains(&"FLASHINFER_WORKSPACE_BASE=/tmp/flashinfer".to_string()));
+    assert!(vllm_yarn_args.contains(&"VLLM_CACHE_ROOT=/tmp/vllm".to_string()));
+    assert!(vllm_yarn_args.contains(&"NUMBA_CACHE_DIR=/tmp/numba".to_string()));
+
+    let sglang_yarn_args = build_docker_run_args(&RemoteDockerLaunchSpec {
+        source_id: "ccs-local:sglang-ssh-qwen3-14b".to_string(),
+        engine: LocalEngine::Sglang,
+        model_repo: "Qwen/Qwen3-14B-FP8".to_string(),
+        container_name: "ccs-sglang-yarn".to_string(),
+        remote_port: None,
+        context_tokens: 65_536,
+        native_max_tokens: Some(40_960),
+        extension_method: Some("yarn".to_string()),
+        gpu_indices: vec![0],
+        gpu_uuids: Vec::new(),
+        hf_cache_host_dir: None,
+        remote_uid_gid: None,
+        hf_endpoint: None,
+        http_proxy: None,
+        hf_token: None,
+        registry_mirror: None,
+        gpu_memory_utilization: Some(0.85),
+        launch_template: None,
+    })
+    .expect("sglang yarn args");
+    assert!(sglang_yarn_args
+        .windows(2)
+        .any(|w| w[0] == "--json-model-override-args" && w[1].contains("\"rope_type\":\"yarn\"")));
+}
+
+#[test]
+fn gpu_scheduler_picks_roomiest_rejects_unsupported_tp_and_guards_sku_gpu_count() {
+    let slots = vec![
+        GpuSlot {
+            index: 0,
+            total_vram_gb: 24.0,
+            free_vram_gb: 12.0,
+            in_use_by_external: false,
+        },
+        GpuSlot {
+            index: 1,
+            total_vram_gb: 24.0,
+            free_vram_gb: 23.0,
+            in_use_by_external: false,
+        },
+    ];
+    let picked =
+        select_free_gpus_for_tp_budget(&slots, &[1, 2], |_| 18.0).expect("picks roomiest GPU #1");
+    assert_eq!(picked, vec![1]);
+
+    let unsupported = select_free_gpus_for_tp_budget(&slots, &[8], |_| 18.0)
+        .expect_err("must reject when no idle GPU count matches supported_tp");
+    assert!(unsupported
+        .to_string()
+        .contains("supported tensor-parallel"));
+
+    let single_gpu_local_busy = DeviceNodeDto {
+        device_id: "local".to_string(),
+        display_name: "RTX 4090".to_string(),
+        kind: DeviceKind::Local,
+        vendor: HardwareVendor::Nvidia,
+        os_family: OsFamily::Linux,
+        matched_sku_id: Some("nvidia-rtx-4090-24g".to_string()),
+        ssh_target: None,
+        reachable: true,
+        error_message: None,
+        runtime_warning: None,
+        memory_pool_gb: 21.6,
+        total_memory_gb: 24.0,
+        memory_bandwidth_gbps: 1008.0,
+        gpus: vec![GpuDescriptorDto {
+            index: 0,
+            name: "NVIDIA GeForce RTX 4090".to_string(),
+            total_vram_gb: 24.0,
+            free_vram_gb: 21.6,
+            in_use_by_external: true,
+            gpu_uuid: None,
+            driver_version: None,
+        }],
+        engines: Vec::new(),
+    };
+    let models = discover_models_for_device(&single_gpu_local_busy, &[]);
+    assert!(models.iter().any(|m| m.fit_status != FitStatus::NoFit));
+
+    let mut unreachable_ssh = single_gpu_local_busy.clone();
+    unreachable_ssh.kind = DeviceKind::Ssh;
+    unreachable_ssh.reachable = false;
+    assert!(discover_models_for_device(&unreachable_ssh, &[]).is_empty());
+
+    let two_a100_ssh = DeviceNodeDto {
+        device_id: "ssh-1".to_string(),
+        display_name: "2x A100".to_string(),
+        kind: DeviceKind::Ssh,
+        vendor: HardwareVendor::Nvidia,
+        os_family: OsFamily::Linux,
+        matched_sku_id: Some("nvidia-a100-sxm4-80g".to_string()),
+        ssh_target: Some("gpu@host".to_string()),
+        reachable: true,
+        error_message: None,
+        runtime_warning: None,
+        memory_pool_gb: 140.0,
+        total_memory_gb: 160.0,
+        memory_bandwidth_gbps: 4078.0,
+        gpus: vec![
+            GpuDescriptorDto {
+                index: 0,
+                name: "NVIDIA A100-SXM4-80GB".to_string(),
+                total_vram_gb: 80.0,
+                free_vram_gb: 78.0,
+                in_use_by_external: false,
+                gpu_uuid: None,
+                driver_version: None,
+            },
+            GpuDescriptorDto {
+                index: 1,
+                name: "NVIDIA A100-SXM4-80GB".to_string(),
+                total_vram_gb: 80.0,
+                free_vram_gb: 78.0,
+                in_use_by_external: false,
+                gpu_uuid: None,
+                driver_version: None,
+            },
+        ],
+        engines: Vec::new(),
+    };
+    let a100_models = discover_models_for_device(&two_a100_ssh, &[]);
+    let qwen_coder = a100_models
+        .iter()
+        .find(|m| m.model_id == "qwen3-coder-30b-a3b")
+        .expect("qwen3 coder");
+    assert!(
+        !qwen_coder.has_verified_benchmark,
+        "4-GPU benchmark/SKU must not apply to a 2-GPU A100 node"
+    );
+}
+
+#[test]
+fn source_id_truncation_hashes_and_ollama_latest_normalizes() {
+    let a = SourceId::from_parts(
+        LocalEngine::LlamaCpp,
+        "local",
+        "very-long-model-repository-name-with-same-sixty-character-prefix-variant-alpha",
+    );
+    let b = SourceId::from_parts(
+        LocalEngine::LlamaCpp,
+        "local",
+        "very-long-model-repository-name-with-same-sixty-character-prefix-variant-beta",
+    );
+    assert_ne!(a, b);
+    assert!(SourceId::parse(a.as_str()).is_ok());
+
+    assert!(ollama_tag_matches("qwen3:latest", "qwen3"));
+    assert!(ollama_tag_matches("QWEN3", "qwen3:latest"));
+    assert!(!ollama_tag_matches("qwen3:8b", "qwen3:14b"));
+
+    let payload = build_local_provider_payload(
+        &AppType::Codex,
+        &sample_service(
+            LocalEngine::LlamaCpp,
+            "http://127.0.0.1:48100",
+            "qwen3",
+            65_536,
+        ),
+        ContextTokens::K64,
+    )
+    .expect("codex payload");
+    let cfg = payload.0["config"].as_str().expect("toml config");
+    assert!(cfg.contains("web_search = \"disabled\""));
+}
+
+#[test]
+#[serial_test::serial]
+fn corrupt_state_json_is_quarantined_and_never_silently_overwritten() {
+    let _home = TempUserHome::new();
+    let local_dir = crate::config::get_app_config_dir().join("local");
+    std::fs::create_dir_all(&local_dir).expect("mkdir local");
+
+    let services_path = local_dir.join("services.json");
+    std::fs::write(&services_path, "{corrupt json").expect("write corrupt services");
+    let err =
+        update_persisted_services(|_| Ok(())).expect_err("must fail on corrupt services.json");
+    assert!(err.to_string().contains("Corrupt local services"));
+    let backups: Vec<_> = std::fs::read_dir(&local_dir)
+        .expect("readdir")
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("services.json.corrupt.")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+
+    let nodes_path = local_dir.join("nodes.json");
+    std::fs::write(&nodes_path, "{corrupt nodes").expect("write corrupt nodes");
+    let err = update_nodes_state(|_| Ok(())).expect_err("must fail on corrupt nodes.json");
+    assert!(err.to_string().contains("Corrupt local nodes"));
+    let _ = load_nodes_state();
+}
+
+#[test]
+fn in_process_tar_and_zip_reject_symlinks_and_extract_regular_files() {
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let good_tar = tmp.path().join("good.tar.gz");
+    {
+        let file = std::fs::File::create(&good_tar).expect("create good tar");
+        let enc = GzEncoder::new(file, Compression::default());
+        let mut builder = tar::Builder::new(enc);
+        let content = b"hello llama";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "bin/llama-server", &content[..])
+            .expect("append file");
+        builder
+            .into_inner()
+            .expect("finish tar")
+            .finish()
+            .expect("finish gz");
+    }
+    let out_dir = tmp.path().join("out_good");
+    extract_tar_gz_archive_blocking(&good_tar, &out_dir).expect("safe tar extracts");
+    assert_eq!(
+        std::fs::read(out_dir.join("bin/llama-server")).expect("read extracted"),
+        b"hello llama"
+    );
+
+    let sym_tar = tmp.path().join("sym.tar.gz");
+    {
+        let file = std::fs::File::create(&sym_tar).expect("create sym tar");
+        let enc = GzEncoder::new(file, Compression::default());
+        let mut builder = tar::Builder::new(enc);
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_mode(0o777);
+        builder
+            .append_link(&mut header, "evil_link", "/etc/passwd")
+            .expect("append symlink");
+        builder
+            .into_inner()
+            .expect("finish tar")
+            .finish()
+            .expect("finish gz");
+    }
+    let err = extract_tar_gz_archive_blocking(&sym_tar, &tmp.path().join("out_sym"))
+        .expect_err("symlink tar must fail");
+    assert!(err.to_string().contains("link entry"));
+
+    let sym_zip = tmp.path().join("sym.zip");
+    {
+        let file = std::fs::File::create(&sym_zip).expect("create sym zip");
+        let mut zw = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default().unix_permissions(0o120777);
+        zw.add_symlink("evil_zip_link", "/etc/passwd", opts)
+            .expect("add zip symlink");
+        zw.finish().expect("finish zip");
+    }
+    let err = extract_zip_archive(&sym_zip, &tmp.path().join("out_zip"))
+        .expect_err("symlink zip must fail");
+    assert!(err.to_string().contains("symlink"));
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn opencode_previous_default_model_restores_on_unbind() {
+    let _home = TempUserHome::new();
+    crate::opencode_config::set_default_model("openai/gpt-5").expect("seed default model");
+    let state = make_test_state();
+    let svc = sample_service(
+        LocalEngine::LlamaCpp,
+        "http://127.0.0.1:48100",
+        "qwen3-coder",
+        65_536,
+    );
+
+    let (bindings, warnings) = apply_bindings_for_service(&state, &svc, &[BindableAppId::Opencode])
+        .await
+        .expect("bind opencode");
+    assert!(warnings.is_empty());
+    assert_eq!(bindings.len(), 1);
+    let local_def = crate::opencode_config::get_default_model().expect("get local default");
+    assert!(local_def
+        .as_deref()
+        .is_some_and(|m| m.starts_with(&format!("{}/", bindings[0].provider_id))));
+
+    let unbind_warnings = unbind_and_cleanup_source(&state, &svc.source_id, true)
+        .await
+        .expect("unbind opencode");
+    assert!(unbind_warnings.is_empty());
+    assert_eq!(
+        crate::opencode_config::get_default_model().expect("restored default"),
+        Some("openai/gpt-5".to_string())
     );
 }

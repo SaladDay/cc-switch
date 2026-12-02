@@ -5305,13 +5305,13 @@
   },
   "localModels": {
     "title": "Yerel Modeller",
-    "helpLabel": "Local model help",
-    "helpContent": "Detect models running on this device or remote SSH machines, install recommended coding models with safe context windows, and bind them into your AI coding tools with one click.",
+    "helpLabel": "Yerel model yardımı",
+    "helpContent": "Bu cihazda veya uzak SSH makinelerinde çalışan modelleri algılar, güvenli bağlam penceresiyle önerilen kodlama modellerini kurar ve tek tıkla araçlarınıza bağlar.",
     "loading": "Donanım ve yerel servisler taranıyor...",
     "installed": "Kurulu",
     "recommended": "Önerilen",
-    "paretoBadge": "Top Pick",
-    "keepAlive": "Keep running when app closes",
+    "paretoBadge": "Önerilen Seçim",
+    "keepAlive": "Uygulama kapandığında çalışmayı sürdür",
     "tabs": {
       "discover": "Keşfet",
       "myModels": "Modellerim"
@@ -5362,14 +5362,15 @@
       "empty": "Henüz yerel model algılanmadı. Keşfet sekmesinden önerilen bir model kurun."
     },
     "pareto": {
-      "title": "Speed & Quality Frontier",
-      "frontierLegend": "Recommended frontier",
-      "candidateLegend": "Other options",
+      "title": "Hız ve Kalite Sınırı",
+      "frontierLegend": "Önerilen sınır",
+      "candidateLegend": "Diğer seçenekler",
       "baselineLegend": "Bulut referansı",
-      "yAxis": "Coding score",
+      "yAxis": "Kodlama puanı",
       "xAxis": "Hız tok/s",
-      "ariaLabel": "Pareto frontier chart comparing coding score and speed",
-      "scoreValue": "Puan {{score}}"
+      "ariaLabel": "Kodlama puanı ve hızı karşılaştıran Pareto sınır grafiği",
+      "scoreValue": "Puan {{score}}",
+      "pointAriaLabel": "{{name}}, kodlama puanı {{score}}, hız {{speed}} tok/sn"
     },
     "discover": {
       "title": "Modelleri Keşfet",
@@ -5379,12 +5380,15 @@
       "detectedMemory": "Algılanan kullanılabilir bellek: {{gb}} GB",
       "moreCount": "Tüm {{count}} model",
       "scoreMetric": "Kod {{score}}",
-      "speedMetric": "~{{speed}} tok/s",
+      "speedMetric": "~{{speed}} tok/sn",
       "memoryMetric": "~{{gb}} GB bellek",
-      "vramMetric": "~{{gb}} GB VRAM"
+      "vramMetric": "~{{gb}} GB VRAM",
+      "emptyUnreachable": "Bu SSH makinesine bağlanılamadı. Yukarıdaki ağ veya SSH bağlantısını kontrol edip Yenile'ye tıklayın.",
+      "emptySshNonNvidia": "Uzak SSH dağıtımı için NVIDIA GPU, Docker ve NVIDIA Container Toolkit gerekir.",
+      "detectedVram": "Algılanan kullanılabilir VRAM: {{gb}} GB"
     },
     "install": {
-      "engineLabel": "Choose runtime",
+      "engineLabel": "Çalışma motoru seçin",
       "autoInstallEngine": "{{engine}} otomatik kurulur",
       "requiresManualEngine": "Önce {{engine}} kurun",
       "requiresManualEngineHint": "Önce bu bilgisayara {{engine}} kurun veya otomatik kurulan llama.cpp seçin.",
@@ -5392,36 +5396,41 @@
       "memoryBudget": "Gereken ~{{needed}} GB / {{available}} GB kullanılabilir",
       "sshContainerHint": "SSH makinesindeki GPU kapsayıcısında başlatılır ve yerel tünel üzerinden bağlanır.",
       "sshRemoteHint": "SSH makinesine kurulur ve yerel tünel üzerinden bağlanır.",
-      "bindAfterInstall": "Connect to tools automatically",
-      "startDeploy": "Install & start"
+      "bindAfterInstall": "Araçlara otomatik bağla",
+      "startDeploy": "Kur ve başlat"
     },
     "deploy": {
-      "title": "Deploying Model",
-      "stagePreparing": "Preparing runtime",
+      "title": "Model Dağıtılıyor",
+      "stagePreparing": "Çalışma ortamı hazırlanıyor",
       "stageInstallingEngine": "Çalışma zamanı motoru kuruluyor",
-      "stageDownloading": "Downloading model weights",
-      "stageConfiguring": "Configuring coding context",
-      "stageStarting": "Starting local server",
-      "stageVerifying": "Verifying endpoint",
-      "stageReady": "Ready to use",
+      "stageDownloading": "Model ağırlıkları indiriliyor",
+      "stageConfiguring": "Kodlama bağlamı yapılandırılıyor",
+      "stageStarting": "Yerel sunucu başlatılıyor",
+      "stageVerifying": "Uç nokta doğrulanıyor",
+      "stageReady": "Kullanıma hazır",
       "stageFailed": "Dağıtım başarısız",
       "stageCancelled": "Dağıtım iptal edildi",
-      "cancel": "Cancel deploy",
+      "cancel": "Dağıtımı iptal et",
       "retry": "Yeniden dene",
       "autoBoundLabel": "Otomatik bağlanan araçlar",
       "viewMyModels": "Modellerimi gör",
       "viewProgress": "İlerlemeyi gör",
-      "backgroundReadyToast": "Model arka planda kuruldu ve kullanıma hazır"
+      "backgroundReadyToast": "Model arka planda kuruldu ve kullanıma hazır",
+      "readyTitle": "Model Hazır",
+      "readyNextStep": "Şimdi hızlı bir yanıt testi yapabilir veya modeli kodlama araçlarınıza bağlayabilirsiniz.",
+      "cancelling": "İptal ediliyor...",
+      "cancelledNotice": "Dağıtım tamamlanmadan iptal edildi. Çalışan bir servis bırakılmadı.",
+      "deployingButton": "Dağıtılıyor..."
     },
     "detail": {
-      "engine": "Runtime",
-      "status": "Status",
+      "engine": "Çalışma motoru",
+      "status": "Durum",
       "contextWindow": "Bağlam penceresi",
-      "diskSize": "Model size",
+      "diskSize": "Model boyutu",
       "boundTools": "Bağlı araçlar",
-      "advanced": "Advanced connection info",
-      "endpoint": "Endpoint URL",
-      "servedName": "Model identifier",
+      "advanced": "Gelişmiş bağlantı bilgileri",
+      "endpoint": "Uç nokta URL",
+      "servedName": "Model kimliği",
       "sshTarget": "SSH sunucusu",
       "gpuIndices": "Atanan GPU'lar",
       "externalGpuInUse": "Harici GPU kullanımı"
@@ -5433,46 +5442,49 @@
       "failed": "Model testi başarısız"
     },
     "more": {
-      "title": "All Models",
-      "searchPlaceholder": "Search models...",
-      "filterAll": "All",
-      "filterFitOnly": "Fits my device",
+      "title": "Tüm Modeller",
+      "searchPlaceholder": "Modellerde ara...",
+      "filterAll": "Tümü",
+      "filterFitOnly": "Cihaza uygun",
       "emptySearch": "Eşleşen model yok",
       "memoryNeededVsAvailable": "Gereken ~{{needed}} GB / {{available}} GB kullanılabilir"
     },
     "bind": {
       "title": "{{name}} modelini araçlara bağla",
-      "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
+      "autoUpgradeNotice": "Kodlama ajanlarının bağlamı erken kesmemesi için Ollama bağlamı otomatik yapılandırılır.",
       "confirm": "Bağlantıları uygula",
-      "success": "Connected local model to selected tools",
+      "success": "Yerel model seçili araçlara bağlandı",
       "unboundSuccess": "Yerel modelin tüm araçlarla bağlantısı kesildi",
       "unsupported": "Henüz desteklenmiyor",
-      "proxyAutoEnableNotice": "Protokol çevirisi ve KV önbelleğini korumak için otomatik olarak CC Switch yerel proxy üzerinden yönlendirilir."
+      "proxyAutoEnableNotice": "Protokol çevirisi ve KV önbelleğini korumak için otomatik olarak CC Switch yerel proxy üzerinden yönlendirilir.",
+      "offlineNotice": "Yeni araçlar bağlamadan önce bu model servisini başlatın. Mevcut araçların işaretini kaldırarak bağlantıyı kesebilirsiniz."
     },
     "ssh": {
-      "addButton": "Add SSH machine",
+      "addButton": "SSH makinesi ekle",
       "badge": "SSH",
-      "remove": "Remove SSH machine",
+      "remove": "SSH makinesini kaldır",
       "removeConfirmTitle": "{{name}} kaldırılsın mı?",
-      "removeConfirmMessage": "Bu SSH makinesini cihaz listenizden kaldırır. Mevcut uzak modeller ayrıca kaldırılana kadar erişilebilir kalır.",
+      "removeConfirmMessage": "SSH makinesini cihaz listenizden kaldırır, bağlı araçların bağlantısını keser ve üzerindeki yönetilen konteynerleri ve servisleri durdurup kaldırır.",
       "removed": "SSH makinesi kaldırıldı",
-      "dialogTitle": "Add SSH Machine",
-      "targetLabel": "SSH target",
+      "dialogTitle": "SSH Makinesi Ekle",
+      "targetLabel": "SSH hedefi",
       "targetPlaceholder": "ssh user@gpu-server -p 2222 veya user@gpu-server:2222",
       "targetHint": "user@host, user@host:port, ssh:// veya doğrudan ssh komutu yapıştırmayı destekler.",
       "unreachableBanner": "Bu SSH makinesine ulaşılamıyor. Ağ veya SSH anahtarını kontrol edip yenileyin.",
-      "nameLabel": "Display name (optional)",
-      "namePlaceholder": "Lab GPU server",
-      "probe": "Test connection",
-      "save": "Save machine",
-      "added": "Added remote machine",
+      "nameLabel": "Görünen ad (isteğe bağlı)",
+      "namePlaceholder": "Laboratuvar GPU sunucusu",
+      "probe": "Bağlantıyı test et",
+      "save": "Makineyi kaydet",
+      "added": "Uzak makine eklendi",
       "advanced": "Gelişmiş depolama ve yansılar (isteğe bağlı)",
       "cacheDirLabel": "Uzak önbellek dizini",
       "cacheDirPlaceholder": "/data/hf-cache",
       "registryMirrorLabel": "Konteyner kayıt defteri yansısı",
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace yansı adresi",
-      "hfEndpointPlaceholder": "https://hf-mirror.com"
+      "hfEndpointPlaceholder": "https://hf-mirror.com",
+      "removeAffectedServices": "Bu makinedeki {{count}} uzak servis durdurulup kaldırılacak: {{names}}",
+      "keyAuthHint": "SSH anahtarlarıyla etkileşimsiz bağlanır (ssh-copy-id veya ~/.ssh/config yapılandırın)."
     },
     "errors": {
       "loadFailed": "Yerel modeller yüklenemedi",
@@ -5480,9 +5492,39 @@
     },
     "remove": {
       "title": "{{name}} kaldır",
-      "message": "This disconnects the model from your tools and removes it from your managed list.",
-      "deleteWeights": "Also delete downloaded local model files",
-      "success": "Removed local model"
+      "message": "Modeli araçlarınızdan ayırır ve yönetilen listenizden kaldırır.",
+      "deleteWeights": "İndirilen yerel model dosyalarını da sil",
+      "success": "Yerel model kaldırıldı",
+      "boundToolsWarning": "Şu anda bağlı araçlar: {{tools}}. Kaldırılınca bağlantıları kesilir.",
+      "deleteWeightsWithSize": "İndirilen yerel model dosyalarını da sil (~{{gb}} GB)"
+    },
+    "start": {
+      "success": "Model servisi başlatıldı"
+    },
+    "stop": {
+      "confirmTitle": "{{name}} durdurulsun mu?",
+      "confirmMessage": "Bu modeli durdurmak, siz yeniden bağlayana kadar bağlı kodlama araçlarının ({{tools}}) bağlantısını da keser.",
+      "success": "Model servisi durduruldu",
+      "disconnectedSuccess": "Model durduruldu ve {{tools}} bağlantısı kesildi"
+    },
+    "errorGuide": {
+      "technicalDetails": "Teknik ayrıntıları göster",
+      "windowsDllTitle": "Eksik Windows çalışma zamanı kitaplığı",
+      "windowsDllHint": "Microsoft Visual C++ Redistributable (GPU kullanılıyorsa Vulkan Runtime da) yükleyip yeniden deneyin.",
+      "diskFullTitle": "Yetersiz disk alanı",
+      "diskFullHint": "Hedef makinede disk alanı açın veya daha geniş bir önbellek dizini ayarlayın.",
+      "sshTitle": "SSH bağlantısı veya anahtar kimlik doğrulaması başarısız",
+      "sshHint": "SSH anahtar girişini (ssh-copy-id / ~/.ssh/config), sunucu adresini ve güvenlik duvarını doğrulayın.",
+      "dockerTitle": "Uzak Docker NVIDIA çalışma zamanı kullanılamıyor",
+      "dockerHint": "Sunucuda Docker ve NVIDIA Container Toolkit (nvidia-ctk) kurulu olduğundan ve SSH kullanıcısının docker çalıştırabildiğinden emin olun.",
+      "vramTitle": "Yetersiz GPU VRAM",
+      "vramHint": "GPU belleğini boşaltın, daha küçük bir nicemleme tarifini veya daha küçük bir modeli seçin.",
+      "engineMissingTitle": "Gerekli yerel motor hazır değil",
+      "engineMissingHint": "Seçili motoru kurup başlatın veya otomatik kurulan llama.cpp tarifine geçin.",
+      "networkTitle": "Model indirme ağ hatası",
+      "networkHint": "İnternet, vekil sunucu veya HuggingFace yansı ayarlarını kontrol edip yeniden deneyin; yarım kalan indirmeler devam eder.",
+      "cancelledHint": "Dağıtım kullanıcı isteğiyle durduruldu.",
+      "genericHint": "Aşağıdaki teknik ayrıntıları kontrol edin veya yeniden deneyin."
     }
   }
 }

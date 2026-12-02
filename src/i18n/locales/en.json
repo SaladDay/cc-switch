@@ -5369,7 +5369,8 @@
       "yAxis": "Coding score",
       "xAxis": "Speed tok/s",
       "ariaLabel": "Pareto frontier chart comparing coding score and speed",
-      "scoreValue": "Score {{score}}"
+      "scoreValue": "Score {{score}}",
+      "pointAriaLabel": "{{name}}, coding score {{score}}, speed {{speed}} tokens per second"
     },
     "discover": {
       "title": "Discover Models",
@@ -5381,7 +5382,10 @@
       "scoreMetric": "Coding {{score}}",
       "speedMetric": "~{{speed}} tok/s",
       "memoryMetric": "~{{gb}} GB memory",
-      "vramMetric": "~{{gb}} GB VRAM"
+      "vramMetric": "~{{gb}} GB VRAM",
+      "emptyUnreachable": "Unable to connect to this SSH machine. Fix the network or SSH connection above and click Refresh.",
+      "emptySshNonNvidia": "Remote SSH deployment requires an NVIDIA GPU with Docker and NVIDIA Container Toolkit.",
+      "detectedVram": "Detected available VRAM: {{gb}} GB"
     },
     "install": {
       "engineLabel": "Choose runtime",
@@ -5411,7 +5415,12 @@
       "autoBoundLabel": "Automatically connected to",
       "viewMyModels": "View My Models",
       "viewProgress": "View progress",
-      "backgroundReadyToast": "Model deployment finished and is ready to use"
+      "backgroundReadyToast": "Model deployment finished and is ready to use",
+      "readyTitle": "Model Ready",
+      "readyNextStep": "You can test a reply now or connect this model to your coding tools.",
+      "cancelling": "Cancelling...",
+      "cancelledNotice": "Deployment was cancelled before completion. No model service was left running.",
+      "deployingButton": "Deploying..."
     },
     "detail": {
       "engine": "Runtime",
@@ -5447,14 +5456,15 @@
       "success": "Connected local model to selected tools",
       "unboundSuccess": "Disconnected local model from all tools",
       "unsupported": "Not yet supported",
-      "proxyAutoEnableNotice": "Routes through CC Switch local proxy for protocol translation and KV cache preservation."
+      "proxyAutoEnableNotice": "Routes through CC Switch local proxy for protocol translation and KV cache preservation.",
+      "offlineNotice": "Start this model service before connecting new coding tools. You can still uncheck existing tools to disconnect them."
     },
     "ssh": {
       "addButton": "Add SSH machine",
       "badge": "SSH",
       "remove": "Remove SSH machine",
       "removeConfirmTitle": "Remove {{name}}?",
-      "removeConfirmMessage": "This removes the SSH machine from your device list. Existing remote models remain accessible until removed separately.",
+      "removeConfirmMessage": "This removes the SSH machine from your device list, disconnects any bound coding tools, and stops and removes CC Switch managed containers and services on it.",
       "removed": "Removed SSH machine",
       "dialogTitle": "Add SSH Machine",
       "targetLabel": "SSH target",
@@ -5472,7 +5482,9 @@
       "registryMirrorLabel": "Container registry mirror",
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace mirror endpoint",
-      "hfEndpointPlaceholder": "https://hf-mirror.com"
+      "hfEndpointPlaceholder": "https://hf-mirror.com",
+      "keyAuthHint": "Connects non-interactively using SSH keys (configure ssh-copy-id or ~/.ssh/config).",
+      "removeAffectedServices": "{{count}} remote service(s) on this machine will be stopped and removed: {{names}}"
     },
     "errors": {
       "loadFailed": "Failed to load local models",
@@ -5482,7 +5494,37 @@
       "title": "Remove {{name}}",
       "message": "This disconnects the model from your tools and removes it from your managed list.",
       "deleteWeights": "Also delete downloaded local model files",
-      "success": "Removed local model"
+      "success": "Removed local model",
+      "boundToolsWarning": "Currently connected to: {{tools}}. Removing will disconnect them.",
+      "deleteWeightsWithSize": "Also delete downloaded local model files (~{{gb}} GB)"
+    },
+    "start": {
+      "success": "Started model service"
+    },
+    "stop": {
+      "confirmTitle": "Stop {{name}}?",
+      "confirmMessage": "Stopping this model will also disconnect connected coding tools ({{tools}}) until you reconnect them.",
+      "success": "Stopped model service",
+      "disconnectedSuccess": "Stopped model service and disconnected {{tools}}"
+    },
+    "errorGuide": {
+      "technicalDetails": "Show technical details",
+      "windowsDllTitle": "Missing Windows runtime library",
+      "windowsDllHint": "Install Microsoft Visual C++ Redistributable (and Vulkan Runtime if using GPU), then retry.",
+      "diskFullTitle": "Insufficient disk space",
+      "diskFullHint": "Free up disk space or configure a larger cache directory on your target machine and retry.",
+      "sshTitle": "SSH connection or key authentication failed",
+      "sshHint": "Verify SSH key login (ssh-copy-id / ~/.ssh/config), host address, and firewall access.",
+      "dockerTitle": "Remote Docker NVIDIA runtime unavailable",
+      "dockerHint": "Ensure Docker and NVIDIA Container Toolkit (nvidia-ctk) are installed and your SSH user can run docker.",
+      "vramTitle": "Insufficient GPU VRAM",
+      "vramHint": "Free GPU memory on the host, pick a smaller quantization recipe, or select a smaller model.",
+      "engineMissingTitle": "Required local engine not ready",
+      "engineMissingHint": "Start or install the selected local runtime, or switch to the built-in llama.cpp recipe.",
+      "networkTitle": "Model download network error",
+      "networkHint": "Check your internet connection or proxy/HuggingFace mirror settings and retry; partial downloads resume automatically.",
+      "cancelledHint": "Deployment was stopped by user request.",
+      "genericHint": "Check the technical details below or try again."
     }
   }
 }

@@ -5303,13 +5303,13 @@
   },
   "localModels": {
     "title": "Локальные модели",
-    "helpLabel": "Local model help",
-    "helpContent": "Detect models running on this device or remote SSH machines, install recommended coding models with safe context windows, and bind them into your AI coding tools with one click.",
+    "helpLabel": "Справка по локальным моделям",
+    "helpContent": "Обнаруживает модели на этом устройстве и удалённых SSH-серверах, устанавливает рекомендуемые модели для программирования с безопасным контекстом и подключает их к инструментам в один клик.",
     "loading": "Сканирование оборудования и локальных сервисов...",
     "installed": "Установлено",
     "recommended": "Рекомендуется",
-    "paretoBadge": "Top Pick",
-    "keepAlive": "Keep running when app closes",
+    "paretoBadge": "Лучший выбор",
+    "keepAlive": "Не останавливать при закрытии приложения",
     "tabs": {
       "discover": "Обзор",
       "myModels": "Мои модели"
@@ -5360,14 +5360,15 @@
       "empty": "Локальные модели ещё не обнаружены. Установите рекомендуемую модель во вкладке «Обзор»."
     },
     "pareto": {
-      "title": "Speed & Quality Frontier",
-      "frontierLegend": "Recommended frontier",
-      "candidateLegend": "Other options",
+      "title": "Граница скорости и качества",
+      "frontierLegend": "Рекомендуемый фронт",
+      "candidateLegend": "Другие варианты",
       "baselineLegend": "Облачный ориентир",
-      "yAxis": "Coding score",
+      "yAxis": "Оценка кода",
       "xAxis": "Скорость tok/s",
-      "ariaLabel": "Pareto frontier chart comparing coding score and speed",
-      "scoreValue": "Оценка {{score}}"
+      "ariaLabel": "График Парето, сравнивающий качество кода и скорость генерации",
+      "scoreValue": "Оценка {{score}}",
+      "pointAriaLabel": "{{name}}, оценка кода {{score}}, скорость {{speed}} ток/с"
     },
     "discover": {
       "title": "Обзор моделей",
@@ -5377,12 +5378,15 @@
       "detectedMemory": "Обнаружено доступной памяти: {{gb}} GB",
       "moreCount": "Все {{count}} моделей",
       "scoreMetric": "Код {{score}}",
-      "speedMetric": "~{{speed}} tok/s",
+      "speedMetric": "~{{speed}} ток/с",
       "memoryMetric": "~{{gb}} GB ОЗУ",
-      "vramMetric": "~{{gb}} GB VRAM"
+      "vramMetric": "~{{gb}} ГБ VRAM",
+      "emptyUnreachable": "Не удалось подключиться к этой SSH-машине. Проверьте сеть или SSH и нажмите «Обновить».",
+      "emptySshNonNvidia": "Для удалённого SSH-развёртывания требуется GPU NVIDIA с Docker и NVIDIA Container Toolkit.",
+      "detectedVram": "Обнаружено доступной VRAM: {{gb}} ГБ"
     },
     "install": {
-      "engineLabel": "Choose runtime",
+      "engineLabel": "Выберите движок",
       "autoInstallEngine": "Автоустановка {{engine}}",
       "requiresManualEngine": "Сначала установите {{engine}}",
       "requiresManualEngineHint": "Сначала установите {{engine}} на этом компьютере или выберите llama.cpp (настраивается автоматически).",
@@ -5390,36 +5394,41 @@
       "memoryBudget": "Нужно ~{{needed}} GB / доступно {{available}} GB",
       "sshContainerHint": "Запускается в GPU-контейнере на SSH-машине и подключается через локальный туннель.",
       "sshRemoteHint": "Разворачивается на SSH-машине и подключается через локальный туннель.",
-      "bindAfterInstall": "Connect to tools automatically",
-      "startDeploy": "Install & start"
+      "bindAfterInstall": "Автоматически подключить к инструментам",
+      "startDeploy": "Установить и запустить"
     },
     "deploy": {
-      "title": "Deploying Model",
-      "stagePreparing": "Preparing runtime",
+      "title": "Развёртывание модели",
+      "stagePreparing": "Подготовка среды",
       "stageInstallingEngine": "Установка среды выполнения",
-      "stageDownloading": "Downloading model weights",
-      "stageConfiguring": "Configuring coding context",
-      "stageStarting": "Starting local server",
-      "stageVerifying": "Verifying endpoint",
-      "stageReady": "Ready to use",
+      "stageDownloading": "Загрузка весов модели",
+      "stageConfiguring": "Настройка контекста для кода",
+      "stageStarting": "Запуск локального сервера",
+      "stageVerifying": "Проверка эндпоинта",
+      "stageReady": "Готово к работе",
       "stageFailed": "Ошибка развертывания",
       "stageCancelled": "Развертывание отменено",
-      "cancel": "Cancel deploy",
+      "cancel": "Отменить установку",
       "retry": "Повторить",
       "autoBoundLabel": "Автоматически подключено к",
       "viewMyModels": "Перейти к моим моделям",
       "viewProgress": "Показать прогресс",
-      "backgroundReadyToast": "Модель развёрнута в фоне и готова к работе"
+      "backgroundReadyToast": "Модель развёрнута в фоне и готова к работе",
+      "readyTitle": "Модель готова",
+      "readyNextStep": "Вы можете протестировать ответ модели или подключить её к инструментам разработки.",
+      "cancelling": "Отмена...",
+      "cancelledNotice": "Развёртывание отменено до завершения. Активных сервисов не осталось.",
+      "deployingButton": "Установка..."
     },
     "detail": {
-      "engine": "Runtime",
-      "status": "Status",
+      "engine": "Движок",
+      "status": "Статус",
       "contextWindow": "Окно контекста",
-      "diskSize": "Model size",
+      "diskSize": "Размер модели",
       "boundTools": "Подключённые инструменты",
-      "advanced": "Advanced connection info",
-      "endpoint": "Endpoint URL",
-      "servedName": "Model identifier",
+      "advanced": "Дополнительные параметры подключения",
+      "endpoint": "URL эндпоинта",
+      "servedName": "Идентификатор модели",
       "sshTarget": "SSH-хост",
       "gpuIndices": "Назначенные GPU",
       "externalGpuInUse": "Внешняя нагрузка GPU"
@@ -5431,46 +5440,49 @@
       "failed": "Проверка модели не удалась"
     },
     "more": {
-      "title": "All Models",
-      "searchPlaceholder": "Search models...",
-      "filterAll": "All",
-      "filterFitOnly": "Fits my device",
+      "title": "Все модели",
+      "searchPlaceholder": "Поиск моделей...",
+      "filterAll": "Все",
+      "filterFitOnly": "Подходят устройству",
       "emptySearch": "Нет подходящих моделей",
       "memoryNeededVsAvailable": "Нужно ~{{needed}} GB / доступно {{available}} GB"
     },
     "bind": {
       "title": "Подключить {{name}}",
-      "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
+      "autoUpgradeNotice": "Контекст Ollama будет настроен автоматически, чтобы агенты не обрезали историю раньше времени.",
       "confirm": "Применить",
-      "success": "Connected local model to selected tools",
+      "success": "Локальная модель подключена к выбранным инструментам",
       "unboundSuccess": "Локальная модель отключена от всех инструментов",
       "unsupported": "Пока не поддерживается",
-      "proxyAutoEnableNotice": "Маршрутизируется через локальный прокси CC Switch для трансляции протокола и сохранения KV-кэша."
+      "proxyAutoEnableNotice": "Маршрутизируется через локальный прокси CC Switch для трансляции протокола и сохранения KV-кэша.",
+      "offlineNotice": "Сначала запустите сервис модели для подключения новых инструментов. Снять отметку с уже подключённых можно сразу."
     },
     "ssh": {
-      "addButton": "Add SSH machine",
+      "addButton": "Добавить SSH-машину",
       "badge": "SSH",
-      "remove": "Remove SSH machine",
+      "remove": "Удалить SSH-машину",
       "removeConfirmTitle": "Удалить {{name}}?",
-      "removeConfirmMessage": "Удалит эту SSH-машину из списка устройств. Развёрнутые модели останутся до отдельного удаления.",
+      "removeConfirmMessage": "Удаляет SSH-машину из списка устройств, отключает привязанные инструменты и останавливает и удаляет управляемые контейнеры и сервисы на ней.",
       "removed": "SSH-машина удалена",
-      "dialogTitle": "Add SSH Machine",
-      "targetLabel": "SSH target",
+      "dialogTitle": "Добавить SSH-машину",
+      "targetLabel": "Адрес SSH",
       "targetPlaceholder": "ssh user@gpu-server -p 2222 или user@gpu-server:2222",
       "targetHint": "Поддерживается user@host, user@host:port, ssh:// или вставка готовой команды ssh.",
       "unreachableBanner": "Не удалось подключиться к этой SSH-машине. Проверьте сеть или ключи SSH и обновите.",
-      "nameLabel": "Display name (optional)",
-      "namePlaceholder": "Lab GPU server",
-      "probe": "Test connection",
-      "save": "Save machine",
-      "added": "Added remote machine",
+      "nameLabel": "Отображаемое имя (необязательно)",
+      "namePlaceholder": "Лабораторный GPU-сервер",
+      "probe": "Проверить подключение",
+      "save": "Сохранить машину",
+      "added": "Удалённая машина добавлена",
       "advanced": "Доп. хранилище и зеркала (опционально)",
       "cacheDirLabel": "Удалённый каталог кэша",
       "cacheDirPlaceholder": "/data/hf-cache",
       "registryMirrorLabel": "Зеркало реестра контейнеров",
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "Зеркало HuggingFace",
-      "hfEndpointPlaceholder": "https://hf-mirror.com"
+      "hfEndpointPlaceholder": "https://hf-mirror.com",
+      "removeAffectedServices": "На этой машине будет остановлено и удалено сервисов: {{count}} ({{names}})",
+      "keyAuthHint": "Подключается без пароля по SSH-ключу (настройте ssh-copy-id или ~/.ssh/config)."
     },
     "errors": {
       "loadFailed": "Не удалось загрузить локальные модели",
@@ -5478,9 +5490,39 @@
     },
     "remove": {
       "title": "Удалить {{name}}",
-      "message": "This disconnects the model from your tools and removes it from your managed list.",
-      "deleteWeights": "Also delete downloaded local model files",
-      "success": "Removed local model"
+      "message": "Отключает модель от инструментов и удаляет её из списка управляемых.",
+      "deleteWeights": "Также удалить загруженные локальные файлы модели",
+      "success": "Локальная модель удалена",
+      "boundToolsWarning": "Сейчас подключено: {{tools}}. При удалении связь будет разорвана.",
+      "deleteWeightsWithSize": "Также удалить локальные файлы модели (~{{gb}} ГБ)"
+    },
+    "start": {
+      "success": "Сервис модели запущен"
+    },
+    "stop": {
+      "confirmTitle": "Остановить {{name}}?",
+      "confirmMessage": "Остановка модели также отключит связанные инструменты ({{tools}}), пока вы не подключите их снова.",
+      "success": "Сервис модели остановлен",
+      "disconnectedSuccess": "Модель остановлена, инструменты отключены: {{tools}}"
+    },
+    "errorGuide": {
+      "technicalDetails": "Показать технические детали",
+      "windowsDllTitle": "Отсутствует системная библиотека Windows",
+      "windowsDllHint": "Установите Microsoft Visual C++ Redistributable (и Vulkan Runtime для GPU) и повторите попытку.",
+      "diskFullTitle": "Недостаточно места на диске",
+      "diskFullHint": "Освободите место на диске или укажите более вместительный каталог кэша.",
+      "sshTitle": "Ошибка подключения или аутентификации SSH",
+      "sshHint": "Проверьте вход по SSH-ключу (ssh-copy-id / ~/.ssh/config), адрес хоста и сетевой доступ.",
+      "dockerTitle": "Удалённый Docker NVIDIA runtime недоступен",
+      "dockerHint": "Убедитесь, что на сервере установлены Docker и NVIDIA Container Toolkit (nvidia-ctk), а пользователь SSH имеет права на docker.",
+      "vramTitle": "Недостаточно видеопамяти GPU",
+      "vramHint": "Освободите память GPU на хосте, выберите более лёгкую квантизацию или меньшую модель.",
+      "engineMissingTitle": "Локальный движок не готов",
+      "engineMissingHint": "Установите или запустите выбранный движок либо выберите встроенный вариант llama.cpp.",
+      "networkTitle": "Сетевая ошибка при загрузке модели",
+      "networkHint": "Проверьте интернет, прокси или зеркало HuggingFace и повторите попытку — загрузка продолжится с места остановки.",
+      "cancelledHint": "Развёртывание остановлено по запросу пользователя.",
+      "genericHint": "Проверьте технические детали ниже или повторите попытку."
     }
   }
 }

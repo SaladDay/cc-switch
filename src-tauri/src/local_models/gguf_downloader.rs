@@ -182,7 +182,60 @@ fn quant_stem_from_glob(glob: &str) -> Option<String> {
     }
 }
 
+fn parse_gguf_shard(filename: &str) -> Option<(String, u32, u32)> {
+    let lower = filename.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".gguf")?;
+    let (left, total_str) = stem.rsplit_once("-of-")?;
+    if total_str.is_empty() || !total_str.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let total = total_str.parse::<u32>().ok()?;
+    let (prefix, idx_str) = left.rsplit_once('-')?;
+    if prefix.is_empty() || idx_str.is_empty() || !idx_str.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let idx = idx_str.parse::<u32>().ok()?;
+    if total == 0 || idx == 0 || idx > total {
+        return None;
+    }
+    Some((prefix.to_string(), idx, total))
+}
+
+fn append_url_rel_path(
+    base: &str,
+    prefix_segments: &[&str],
+    rel: &str,
+) -> Result<String, AppError> {
+    let mut parsed = url::Url::parse(base)
+        .map_err(|e| AppError::InvalidInput(format!("Invalid URL base '{base}': {e}")))?;
+    {
+        let mut segs = parsed.path_segments_mut().map_err(|_| {
+            AppError::InvalidInput(format!("URL base cannot carry path segments: '{base}'"))
+        })?;
+        segs.pop_if_empty();
+        for seg in prefix_segments {
+            for part in seg.split('/') {
+                if !part.is_empty() {
+                    segs.push(part);
+                }
+            }
+        }
+        for part in rel.split('/') {
+            if !part.is_empty() {
+                segs.push(part);
+            }
+        }
+    }
+    Ok(parsed.to_string())
+}
+
 fn collect_matching_gguf(entries: &[HfTreeEntry], file_glob: &str) -> Vec<ResolvedGgufFile> {
+    use std::collections::HashMap;
+
+    let glob_lower = file_glob.to_ascii_lowercase();
+    let want_mmproj = glob_lower.contains("mmproj");
+    let want_ud = glob_lower.contains("ud-") || glob_lower.contains("ud_");
+
     let mut matched = Vec::new();
     let mut all_gguf = Vec::new();
 
@@ -197,6 +250,9 @@ fn collect_matching_gguf(entries: &[HfTreeEntry], file_glob: &str) -> Vec<Resolv
             continue;
         }
         let base_name = clean_path.rsplit('/').next().unwrap_or(clean_path);
+        if !want_mmproj && base_name.to_ascii_lowercase().contains("mmproj") {
+            continue;
+        }
         let size = entry
             .lfs
             .as_ref()
@@ -225,31 +281,100 @@ fn collect_matching_gguf(entries: &[HfTreeEntry], file_glob: &str) -> Vec<Resolv
             matched = all_gguf
                 .into_iter()
                 .filter(|item| {
-                    let lower = item.path.to_ascii_lowercase();
-                    lower.contains(&format!("{stem}-0")) && lower.contains("-of-")
+                    let base = item.path.rsplit('/').next().unwrap_or(&item.path);
+                    parse_gguf_shard(base).is_some_and(|(prefix, _, _)| prefix.contains(&stem))
                 })
                 .collect();
         }
     }
 
-    matched.sort_by(|a, b| a.path.cmp(&b.path));
-    if matched.len() > 1
-        && !matched
-            .iter()
-            .any(|item| item.path.to_ascii_lowercase().contains("-of-"))
-    {
-        if let Some(best) = matched
-            .iter()
-            .min_by_key(|item| {
-                let name = item.path.rsplit('/').next().unwrap_or(&item.path);
-                (name.len(), item.path.clone())
+    if matched.len() <= 1 {
+        if matched.len() == 1 {
+            let base = matched[0]
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or(&matched[0].path);
+            if let Some((_, _, total)) = parse_gguf_shard(base) {
+                if total > 1 {
+                    return Vec::new();
+                }
+            }
+        }
+        return matched;
+    }
+
+    let mut sharded_groups: HashMap<(String, String, u32), Vec<(u32, ResolvedGgufFile)>> =
+        HashMap::new();
+    let mut unsharded: Vec<ResolvedGgufFile> = Vec::new();
+
+    for item in matched {
+        let (parent, base) = match item.path.rsplit_once('/') {
+            Some((p, b)) => (p.to_string(), b),
+            None => (String::new(), item.path.as_str()),
+        };
+        if let Some((prefix, idx, total)) = parse_gguf_shard(base) {
+            sharded_groups
+                .entry((parent, prefix, total))
+                .or_default()
+                .push((idx, item));
+        } else {
+            unsharded.push(item);
+        }
+    }
+
+    struct CompleteShardGroup {
+        parent: String,
+        prefix: String,
+        files: Vec<ResolvedGgufFile>,
+    }
+
+    let mut complete_groups: Vec<CompleteShardGroup> = sharded_groups
+        .into_iter()
+        .filter_map(|((parent, prefix, total), mut shards)| {
+            shards.sort_by_key(|(idx, _)| *idx);
+            shards.dedup_by_key(|(idx, _)| *idx);
+            let contiguous = shards.len() == total as usize
+                && shards
+                    .iter()
+                    .enumerate()
+                    .all(|(pos, (idx, _))| *idx == (pos as u32) + 1);
+            contiguous.then(|| CompleteShardGroup {
+                parent,
+                prefix,
+                files: shards.into_iter().map(|(_, f)| f).collect(),
             })
-            .cloned()
-        {
+        })
+        .collect();
+
+    if !complete_groups.is_empty() {
+        complete_groups.sort_by(|a, b| {
+            let ud_a = !want_ud && (a.prefix.contains("ud-") || a.prefix.contains("ud_"));
+            let ud_b = !want_ud && (b.prefix.contains("ud-") || b.prefix.contains("ud_"));
+            ud_a.cmp(&ud_b)
+                .then_with(|| a.prefix.len().cmp(&b.prefix.len()))
+                .then_with(|| a.parent.cmp(&b.parent))
+                .then_with(|| a.prefix.cmp(&b.prefix))
+        });
+        return complete_groups
+            .into_iter()
+            .next()
+            .map(|g| g.files)
+            .unwrap_or_default();
+    }
+
+    if !unsharded.is_empty() {
+        if let Some(best) = unsharded.into_iter().min_by_key(|item| {
+            let name = item.path.rsplit('/').next().unwrap_or(&item.path);
+            let lower = name.to_ascii_lowercase();
+            let ud_penalty = !want_ud && (lower.contains("ud-") || lower.contains("ud_"));
+            (ud_penalty, name.len(), item.path.clone())
+        }) {
             return vec![best];
         }
     }
-    matched
+
+    Vec::new()
 }
 
 async fn fetch_tree_entries(
@@ -295,8 +420,10 @@ pub async fn resolve_gguf_files(
             return Err(AppError::Message("Deploy cancelled by user".to_string()));
         }
         let tree_url = match subdir.as_deref() {
-            Some(dir) => format!("{base}/api/models/{clean_repo}/tree/main/{dir}"),
-            None => format!("{base}/api/models/{clean_repo}/tree/main"),
+            Some(dir) => {
+                append_url_rel_path(base, &["api", "models", clean_repo, "tree", "main"], dir)?
+            }
+            None => append_url_rel_path(base, &["api", "models", clean_repo, "tree", "main"], "")?,
         };
         let entries = match fetch_tree_entries(client, &tree_url, cancel).await {
             Ok(list) => list,
@@ -317,12 +444,15 @@ pub async fn resolve_gguf_files(
                         && e.path.eq_ignore_ascii_case(&stem)
                         && validate_safe_rel_path(&e.path).is_ok()
                 }) {
-                    let sub_url = format!(
-                        "{base}/api/models/{clean_repo}/tree/main/{}",
-                        dir_entry.path
-                    );
-                    if let Ok(sub_entries) = fetch_tree_entries(client, &sub_url, cancel).await {
-                        matched = collect_matching_gguf(&sub_entries, "*.gguf");
+                    if let Ok(sub_url) = append_url_rel_path(
+                        base,
+                        &["api", "models", clean_repo, "tree", "main"],
+                        &dir_entry.path,
+                    ) {
+                        if let Ok(sub_entries) = fetch_tree_entries(client, &sub_url, cancel).await
+                        {
+                            matched = collect_matching_gguf(&sub_entries, "*.gguf");
+                        }
                     }
                 }
             }
@@ -774,7 +904,7 @@ where
         let mut ok = false;
         let retry_delays_ms = [500_u64, 1500, 3000];
         'bases: for base in &ordered_bases {
-            let download_url = format!("{base}/{clean_repo}/resolve/main/{rel}");
+            let download_url = append_url_rel_path(base, &[clean_repo, "resolve", "main"], rel)?;
             let transfer_req = GgufTransferRequest {
                 url: &download_url,
                 final_path: &final_path,
@@ -907,5 +1037,68 @@ mod tests {
         ];
         let split = collect_matching_gguf(&split_entries, "*q4_k_m*.gguf");
         assert_eq!(split.len(), 2);
+    }
+
+    #[test]
+    fn collect_matching_gguf_excludes_mmproj_separates_ud_shards_and_rejects_incomplete() {
+        let entries = vec![
+            HfTreeEntry {
+                entry_type: "file".to_string(),
+                path: "mmproj-model-f16.gguf".to_string(),
+                size: 1_000_000,
+                lfs: None,
+            },
+            HfTreeEntry {
+                entry_type: "file".to_string(),
+                path: "Model-Q4_K_M-00002-of-00002.gguf".to_string(),
+                size: 2_000_000,
+                lfs: None,
+            },
+            HfTreeEntry {
+                entry_type: "file".to_string(),
+                path: "Model-Q4_K_M-00001-of-00002.gguf".to_string(),
+                size: 2_000_000,
+                lfs: None,
+            },
+            HfTreeEntry {
+                entry_type: "file".to_string(),
+                path: "Model-UD-Q4_K_M-00001-of-00002.gguf".to_string(),
+                size: 2_100_000,
+                lfs: None,
+            },
+            HfTreeEntry {
+                entry_type: "file".to_string(),
+                path: "Model-UD-Q4_K_M-00002-of-00002.gguf".to_string(),
+                size: 2_100_000,
+                lfs: None,
+            },
+        ];
+        let selected = collect_matching_gguf(&entries, "*q4_k_m*.gguf");
+        assert_eq!(
+            selected.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+            vec![
+                "Model-Q4_K_M-00001-of-00002.gguf",
+                "Model-Q4_K_M-00002-of-00002.gguf"
+            ]
+        );
+
+        let incomplete = vec![HfTreeEntry {
+            entry_type: "file".to_string(),
+            path: "Model-Q4_K_M-00001-of-00002.gguf".to_string(),
+            size: 2_000_000,
+            lfs: None,
+        }];
+        assert!(collect_matching_gguf(&incomplete, "*q4_k_m*.gguf").is_empty());
+
+        let encoded = append_url_rel_path(
+            "https://huggingface.co",
+            &["org/repo+1", "resolve", "main"],
+            "sub dir/Model Q4#1.gguf",
+        )
+        .expect("url");
+        assert_eq!(
+            encoded,
+            "https://huggingface.co/org/repo+1/resolve/main/sub%20dir/Model%20Q4%231.gguf"
+        );
     }
 }

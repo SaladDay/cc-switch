@@ -34,16 +34,28 @@ struct StreamChoice {
 struct Delta {
     #[serde(default)]
     content: Option<String>,
-    // OpenRouter/Kimi/其它 使用 reasoning，DeepSeek 使用 reasoning_content
-    #[serde(default, alias = "reasoning_content")]
+    // OpenRouter/Kimi/vLLM 等可能同时返回 reasoning 和 reasoning_content
+    #[serde(default)]
     reasoning: Option<String>,
+    #[serde(default)]
+    reasoning_content: Option<String>,
     #[serde(default)]
     tool_calls: Option<Vec<DeltaToolCall>>,
 }
 
+impl Delta {
+    fn effective_reasoning(&self) -> Option<&str> {
+        self.reasoning_content
+            .as_deref()
+            .filter(|r| !r.is_empty())
+            .or_else(|| self.reasoning.as_deref().filter(|r| !r.is_empty()))
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 struct DeltaToolCall {
-    index: usize,
+    #[serde(default)]
+    index: Option<usize>,
     #[serde(default)]
     id: Option<String>,
     #[serde(rename = "type", default)]
@@ -261,6 +273,10 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
         let mut current_non_tool_block_index: Option<u32> = None;
         let mut inline_think = InlineThinkSplitter::default();
         let mut tool_blocks_by_index: HashMap<usize, ToolBlockState> = HashMap::new();
+        let mut tool_slot_by_incoming_index: HashMap<usize, usize> = HashMap::new();
+        let mut tool_slot_by_id: HashMap<String, usize> = HashMap::new();
+        let mut last_tool_slot: Option<usize> = None;
+        let mut next_tool_slot: usize = 0;
         let mut open_tool_block_indices: HashSet<u32> = HashSet::new();
 
         tokio::pin!(stream);
@@ -394,12 +410,7 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                         // 导致单个 chunk 内 text/thinking 块被反复关闭重开，正文碎片化。
                                         // 非流式路径 openai_to_anthropic 已对 reasoning_content 做同样的空值过滤，
                                         // 此处与之保持一致（也与下方 content 分支的 !content.is_empty() 对称）。
-                                        if let Some(reasoning) = choice
-                                            .delta
-                                            .reasoning
-                                            .as_ref()
-                                            .filter(|r| !r.is_empty())
-                                        {
+                                        if let Some(reasoning) = choice.delta.effective_reasoning() {
                                             for sse_data in non_tool_block_events(
                                                 "thinking",
                                                 reasoning,
@@ -470,6 +481,72 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                                 current_non_tool_block_type = None;
 
                                                 for tool_call in tool_calls {
+                                                    let incoming_id = tool_call
+                                                        .id
+                                                        .as_deref()
+                                                        .filter(|s| !s.is_empty());
+                                                    let slot_key = if let Some(id) = incoming_id {
+                                                        if let Some(&existing_slot) =
+                                                            tool_slot_by_id.get(id)
+                                                        {
+                                                            if let Some(idx) = tool_call.index {
+                                                                tool_slot_by_incoming_index
+                                                                    .insert(idx, existing_slot);
+                                                            }
+                                                            existing_slot
+                                                        } else {
+                                                            let reuse_existing = tool_call
+                                                                .index
+                                                                .and_then(|idx| {
+                                                                    tool_slot_by_incoming_index
+                                                                        .get(&idx)
+                                                                        .copied()
+                                                                })
+                                                                .filter(|&slot| {
+                                                                    tool_blocks_by_index
+                                                                        .get(&slot)
+                                                                        .is_some_and(|st| {
+                                                                            st.id.is_empty()
+                                                                                || st.id == id
+                                                                        })
+                                                                });
+                                                            let slot = match reuse_existing {
+                                                                Some(s) => s,
+                                                                None => {
+                                                                    let s = next_tool_slot;
+                                                                    next_tool_slot += 1;
+                                                                    s
+                                                                }
+                                                            };
+                                                            tool_slot_by_id
+                                                                .insert(id.to_string(), slot);
+                                                            if let Some(idx) = tool_call.index {
+                                                                tool_slot_by_incoming_index
+                                                                    .insert(idx, slot);
+                                                            }
+                                                            slot
+                                                        }
+                                                    } else if let Some(idx) = tool_call.index {
+                                                        if let Some(&slot) =
+                                                            tool_slot_by_incoming_index.get(&idx)
+                                                        {
+                                                            slot
+                                                        } else {
+                                                            let slot = next_tool_slot;
+                                                            next_tool_slot += 1;
+                                                            tool_slot_by_incoming_index
+                                                                .insert(idx, slot);
+                                                            slot
+                                                        }
+                                                    } else if let Some(slot) = last_tool_slot {
+                                                        slot
+                                                    } else {
+                                                        let slot = next_tool_slot;
+                                                        next_tool_slot += 1;
+                                                        slot
+                                                    };
+                                                    last_tool_slot = Some(slot_key);
+
                                                     let (
                                                         anthropic_index,
                                                         id,
@@ -479,7 +556,7 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                                         immediate_delta,
                                                     ) = {
                                                         let state = tool_blocks_by_index
-                                                            .entry(tool_call.index)
+                                                            .entry(slot_key)
                                                             .or_insert_with(|| {
                                                                 let index = next_content_index;
                                                                 next_content_index += 1;
@@ -499,12 +576,16 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                                             continue;
                                                         }
 
-                                                        if let Some(id) = &tool_call.id {
-                                                            state.id = id.clone();
+                                                        if let Some(id) = incoming_id {
+                                                            state.id = id.to_string();
                                                         }
                                                         if let Some(function) = &tool_call.function {
-                                                            if let Some(name) = &function.name {
-                                                                state.name = name.clone();
+                                                            if let Some(name) = function
+                                                                .name
+                                                                .as_deref()
+                                                                .filter(|s| !s.is_empty())
+                                                            {
+                                                                state.name = name.to_string();
                                                             }
                                                         }
 
@@ -2165,5 +2246,57 @@ mod tests {
         )
         .await
         .expect("a terminal response must not await another upstream chunk");
+    }
+
+    #[tokio::test]
+    async fn dual_reasoning_and_reasoning_content_fields_stream_cleanly() {
+        let chunks = vec![
+            Ok::<_, std::io::Error>(Bytes::from_static(
+                b"data: {\"id\":\"m1\",\"model\":\"local\",\"choices\":[{\"delta\":{\"reasoning\":\"step1 \",\"reasoning_content\":null}}]}\n\n",
+            )),
+            Ok(Bytes::from_static(
+                b"data: {\"id\":\"m1\",\"model\":\"local\",\"choices\":[{\"delta\":{\"reasoning\":\"ignored\",\"reasoning_content\":\"step2\"}}]}\n\n",
+            )),
+            Ok(Bytes::from_static(
+                b"data: {\"id\":\"m1\",\"model\":\"local\",\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\n",
+            )),
+            Ok(Bytes::from_static(b"data: [DONE]\n\n")),
+        ];
+        let out = create_anthropic_sse_stream(futures::stream::iter(chunks))
+            .map(|c| String::from_utf8(c.unwrap().to_vec()).unwrap())
+            .collect::<Vec<_>>()
+            .await
+            .concat();
+        assert!(out.contains("\"thinking\":\"step1 \""));
+        assert!(out.contains("\"thinking\":\"step2\""));
+        assert!(out.contains("\"text\":\"done\""));
+    }
+
+    #[tokio::test]
+    async fn parallel_tool_calls_with_missing_or_duplicate_index_stay_separate() {
+        let chunks = vec![
+            Ok::<_, std::io::Error>(Bytes::from_static(
+                b"data: {\"id\":\"t1\",\"model\":\"ollama\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a\\\"}\"}}]}}]}\n\n",
+            )),
+            Ok(Bytes::from_static(
+                b"data: {\"id\":\"t1\",\"model\":\"ollama\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_b\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"cmd\\\":\\\"ls\\\"}\"}}]}}]}\n\n",
+            )),
+            Ok(Bytes::from_static(
+                b"data: {\"id\":\"t1\",\"model\":\"mlx\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_c\",\"type\":\"function\",\"function\":{\"name\":\"grep\",\"arguments\":\"{\\\"q\\\":\\\"x\"}}]},\"finish_reason\":null}]}\n\n",
+            )),
+            Ok(Bytes::from_static(
+                b"data: {\"id\":\"t1\",\"model\":\"mlx\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"\",\"function\":{\"name\":\"\",\"arguments\":\"\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            )),
+            Ok(Bytes::from_static(b"data: [DONE]\n\n")),
+        ];
+        let out = create_anthropic_sse_stream(futures::stream::iter(chunks))
+            .map(|c| String::from_utf8(c.unwrap().to_vec()).unwrap())
+            .collect::<Vec<_>>()
+            .await
+            .concat();
+        assert!(out.contains("\"id\":\"call_a\",\"name\":\"read_file\""));
+        assert!(out.contains("\"id\":\"call_b\",\"name\":\"bash\""));
+        assert!(out.contains("\"id\":\"call_c\",\"name\":\"grep\""));
+        assert_eq!(out.matches("\"type\":\"tool_use\"").count(), 3);
     }
 }

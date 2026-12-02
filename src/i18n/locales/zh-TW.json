@@ -5369,7 +5369,8 @@
       "yAxis": "程式能力",
       "xAxis": "速度 tok/s",
       "ariaLabel": "程式能力與速度柏拉圖前沿圖",
-      "scoreValue": "程式分 {{score}}"
+      "scoreValue": "程式分 {{score}}",
+      "pointAriaLabel": "{{name}}，程式評分 {{score}}，推理速度 {{speed}} tokens/s"
     },
     "discover": {
       "title": "探索模型",
@@ -5381,7 +5382,10 @@
       "scoreMetric": "程式 {{score}}",
       "speedMetric": "約 {{speed}} tok/s",
       "memoryMetric": "約 {{gb}} GB 記憶體",
-      "vramMetric": "約 {{gb}} GB 顯存"
+      "vramMetric": "約 {{gb}} GB 顯存",
+      "emptyUnreachable": "無法連線至此 SSH 機器。請先排解上方的網路或 SSH 問題後點擊重新整理。",
+      "emptySshNonNvidia": "遠端 SSH 部署需要配備 NVIDIA GPU、Docker 與 NVIDIA Container Toolkit。",
+      "detectedVram": "偵測到可用顯示記憶體：{{gb}} GB"
     },
     "install": {
       "engineLabel": "選擇執行引擎",
@@ -5411,7 +5415,12 @@
       "autoBoundLabel": "已自動連接以下工具",
       "viewMyModels": "檢視我的模型",
       "viewProgress": "檢視進度",
-      "backgroundReadyToast": "模型已在背景部署完成並就緒"
+      "backgroundReadyToast": "模型已在背景部署完成並就緒",
+      "readyTitle": "模型已就緒",
+      "readyNextStep": "現在可以進行快速測試，或將此模型連結至你的編碼工具。",
+      "cancelling": "正在取消...",
+      "cancelledNotice": "部署已依請求取消，未留下執行中的服務。",
+      "deployingButton": "部署中..."
     },
     "detail": {
       "engine": "執行引擎",
@@ -5447,14 +5456,15 @@
       "success": "已將本地模型連接至所選工具",
       "unboundSuccess": "已解除所有工具的本地模型綁定",
       "unsupported": "暫不支援",
-      "proxyAutoEnableNotice": "將自動經由 CC Switch 本機代理完成協定轉換與 KV 快取保護。"
+      "proxyAutoEnableNotice": "將自動經由 CC Switch 本機代理完成協定轉換與 KV 快取保護。",
+      "offlineNotice": "需先啟動模型服務才能連結新工具；取消勾選現有工具仍可解除連結。"
     },
     "ssh": {
       "addButton": "新增 SSH 機器",
       "badge": "SSH",
       "remove": "移除 SSH 機器",
       "removeConfirmTitle": "移除 {{name}}？",
-      "removeConfirmMessage": "將從裝置清單移除此 SSH 機器；遠端已部署的模型需另外移除。",
+      "removeConfirmMessage": "將從裝置清單移除此 SSH 機器，中斷已連結的編碼工具，並停止及移除該機器上由 CC Switch 託管的容器與服務。",
       "removed": "已移除 SSH 機器",
       "dialogTitle": "新增 SSH 遠端機器",
       "targetLabel": "SSH 位址",
@@ -5472,7 +5482,9 @@
       "registryMirrorLabel": "容器映像鏡像位址",
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace 鏡像位址",
-      "hfEndpointPlaceholder": "https://hf-mirror.com"
+      "hfEndpointPlaceholder": "https://hf-mirror.com",
+      "keyAuthHint": "以非互動式 SSH 金鑰連線（請預先設定 ssh-copy-id 或 ~/.ssh/config）。",
+      "removeAffectedServices": "將一併停止並移除此機器上的 {{count}} 項遠端服務：{{names}}"
     },
     "errors": {
       "loadFailed": "載入本地模型失敗",
@@ -5482,7 +5494,37 @@
       "title": "移除 {{name}}",
       "message": "此操作會中斷模型與工具的連接並從清單中移除。",
       "deleteWeights": "同時刪除本地模型檔案",
-      "success": "已移除本地模型"
+      "success": "已移除本地模型",
+      "boundToolsWarning": "目前已連結工具：{{tools}}，移除時將自動中斷。",
+      "deleteWeightsWithSize": "同時刪除已下載的本機模型權重檔案（約 {{gb}} GB）"
+    },
+    "start": {
+      "success": "模型服務已啟動"
+    },
+    "stop": {
+      "confirmTitle": "停止 {{name}}？",
+      "confirmMessage": "停止此模型將同時中斷已連結的編碼工具（{{tools}}），之後需重新連結。",
+      "success": "模型服務已停止",
+      "disconnectedSuccess": "已停止模型並中斷 {{tools}}"
+    },
+    "errorGuide": {
+      "technicalDetails": "檢視技術詳細資訊",
+      "windowsDllTitle": "缺少 Windows 執行階段程式庫",
+      "windowsDllHint": "請安裝 Microsoft Visual C++ Redistributable（若使用 GPU 加速另需 Vulkan Runtime）後再重試。",
+      "diskFullTitle": "磁碟可用空間不足",
+      "diskFullHint": "請釋放目標機器磁碟空間，或在進階設定中指定容量更大的快取目錄。",
+      "sshTitle": "SSH 連線或金鑰驗證失敗",
+      "sshHint": "請確認已設定免密碼 SSH 金鑰（ssh-copy-id / ~/.ssh/config），並檢查主機與防火牆。",
+      "dockerTitle": "遠端 Docker NVIDIA 執行環境不可用",
+      "dockerHint": "請確認遠端已安裝 Docker 與 NVIDIA Container Toolkit（nvidia-ctk），且 SSH 使用者具備 docker 權限。",
+      "vramTitle": "GPU 顯示記憶體不足",
+      "vramHint": "請釋放主機 GPU 記憶體，或改選較輕量的量化與模型規格。",
+      "engineMissingTitle": "本機推論引擎未就緒",
+      "engineMissingHint": "請先啟動或安裝所選推論引擎，或改用內建自動安裝的 llama.cpp 方案。",
+      "networkTitle": "模型下載網路異常",
+      "networkHint": "請檢查網路、代理或 HuggingFace 鏡像設定後重試；已下載部分支援斷點續傳。",
+      "cancelledHint": "部署已依使用者請求取消。",
+      "genericHint": "請展開下方技術詳細資訊確認原因後再試。"
     }
   }
 }

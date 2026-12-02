@@ -267,27 +267,37 @@ impl SourceId {
 
     pub fn from_parts(engine: LocalEngine, host_slug: &str, model_name: &str) -> Self {
         let raw = format!("{}-{host_slug}-{model_name}", engine.as_str());
-        let mut slug = String::with_capacity(raw.len().min(64));
+        let mut full_slug = String::with_capacity(raw.len().min(64));
         let mut prev_dash = false;
         for ch in raw.chars() {
             let mapped = if ch.is_ascii_alphanumeric() {
                 prev_dash = false;
                 ch.to_ascii_lowercase()
             } else {
-                if prev_dash || slug.is_empty() {
+                if prev_dash || full_slug.is_empty() {
                     continue;
                 }
                 prev_dash = true;
                 '-'
             };
-            slug.push(mapped);
-            if slug.len() >= 60 {
-                break;
+            full_slug.push(mapped);
+        }
+        while full_slug.ends_with('-') {
+            full_slug.pop();
+        }
+        let mut slug = if full_slug.len() > 60 {
+            let mut hash: u32 = 0x811c_9dc5;
+            for b in raw.as_bytes() {
+                hash ^= u32::from(*b);
+                hash = hash.wrapping_mul(0x0100_0193);
             }
-        }
-        while slug.ends_with('-') {
-            slug.pop();
-        }
+            let mut prefix = full_slug[..51].trim_end_matches('-').to_string();
+            prefix.push('-');
+            prefix.push_str(&format!("{hash:08x}"));
+            prefix
+        } else {
+            full_slug
+        };
         while slug.len() < 4 {
             slug.push('0');
         }
@@ -701,6 +711,15 @@ pub fn select_free_gpus(gpus: &[GpuSlot], required_vram_gb: f64) -> Result<Vec<u
     )))
 }
 
+pub(crate) fn usable_gpu_vram_gb(gpu: &GpuSlot) -> f64 {
+    let free_cap = (gpu.free_vram_gb * 0.90).max(0.0);
+    if gpu.total_vram_gb > 0.0 {
+        free_cap.min(gpu.total_vram_gb * 0.88)
+    } else {
+        free_cap
+    }
+}
+
 pub fn select_free_gpus_for_tp_budget<F>(
     gpus: &[GpuSlot],
     supported_tp: &[u32],
@@ -714,7 +733,12 @@ where
         .copied()
         .filter(|g| !g.in_use_by_external && g.free_vram_gb.is_finite() && g.free_vram_gb >= 1.0)
         .collect();
-    eligible.sort_by_key(|g| g.index);
+    eligible.sort_by(|a, b| {
+        usable_gpu_vram_gb(b)
+            .partial_cmp(&usable_gpu_vram_gb(a))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.index.cmp(&b.index))
+    });
 
     let req_tp1 = required_vram_for_tp(NonZeroU8::MIN);
     if eligible.is_empty() {
@@ -728,13 +752,13 @@ where
         .filter(|&n| n <= eligible.len())
         .collect();
     if !supported_tp.is_empty() {
-        let preferred: Vec<usize> = candidates
-            .iter()
-            .copied()
-            .filter(|n| supported_tp.contains(&(*n as u32)))
-            .collect();
-        if !preferred.is_empty() {
-            candidates = preferred;
+        candidates.retain(|n| supported_tp.contains(&(*n as u32)));
+        if candidates.is_empty() {
+            return Err(AppError::Message(format!(
+                "No idle GPU count satisfies supported tensor-parallel degrees {:?} (idle GPUs: {})",
+                supported_tp,
+                eligible.len()
+            )));
         }
     }
 
@@ -747,20 +771,22 @@ where
         let matching: Vec<GpuSlot> = eligible
             .iter()
             .copied()
-            .filter(|g| g.free_vram_gb + 1e-6 >= shard)
+            .filter(|g| usable_gpu_vram_gb(g) + 1e-6 >= shard)
             .collect();
         if matching.len() >= count {
-            let picked: Vec<GpuSlot> = matching.into_iter().take(count).collect();
-            let sum: f64 = picked.iter().map(|g| g.free_vram_gb).sum();
+            let mut picked: Vec<GpuSlot> = matching.into_iter().take(count).collect();
+            let sum: f64 = picked.iter().map(usable_gpu_vram_gb).sum();
             if sum + 1e-6 >= req_gb {
+                picked.sort_by_key(|g| g.index);
                 return Ok(picked.into_iter().map(|g| g.index).collect());
             }
         }
     }
 
-    let total_free: f64 = eligible.iter().map(|g| g.free_vram_gb).sum();
+    let total_usable: f64 = eligible.iter().map(usable_gpu_vram_gb).sum();
     Err(AppError::Message(format!(
-        "No free GPUs available to satisfy {req_tp1:.1}+ GB VRAM across allowed TP degrees (idle GPUs: {}, total free: {total_free:.1} GB)",
+        "No free GPUs available to satisfy {req_tp1:.1}+ GB VRAM across allowed TP degrees {:?} (idle GPUs: {}, usable free: {total_usable:.1} GB)",
+        supported_tp,
         eligible.len()
     )))
 }

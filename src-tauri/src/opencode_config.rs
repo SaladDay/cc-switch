@@ -590,6 +590,15 @@ pub fn remove_provider(id: &str) -> Result<(), AppError> {
     .map(|_| ())
 }
 
+pub fn clear_default_model() -> Result<(), AppError> {
+    edit_config(get_opencode_config_path, |config| {
+        if let Some(obj) = config.as_object_mut() {
+            obj.remove("model");
+        }
+    })
+    .map(|_| ())
+}
+
 /// Top-level `model` (`"<provider>/<model>"`): the model OpenCode starts with.
 pub fn get_default_model() -> Result<Option<String>, AppError> {
     Ok(read_opencode_config()?

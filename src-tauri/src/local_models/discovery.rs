@@ -66,11 +66,25 @@ fn services_file_path() -> PathBuf {
     get_app_config_dir().join("local").join("services.json")
 }
 
-fn load_persisted_services_unlocked() -> Vec<PersistedServiceRecord> {
+fn load_persisted_services_strict_unlocked() -> Result<Vec<PersistedServiceRecord>, AppError> {
     let path = services_file_path();
-    match std::fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-        Err(_) => Vec::new(),
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => match serde_json::from_str(&raw) {
+            Ok(records) => Ok(records),
+            Err(err) => {
+                log::warn!(
+                    "[local_models] Corrupt services state at {}: {err}; quarantining",
+                    path.display()
+                );
+                super::hardware::quarantine_corrupt_json(&path);
+                Err(AppError::Config(format!(
+                    "Corrupt local services configuration at {}: {err}",
+                    path.display()
+                )))
+            }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(err) => Err(AppError::io(&path, err)),
     }
 }
 
@@ -78,7 +92,13 @@ pub fn load_persisted_services() -> Vec<PersistedServiceRecord> {
     let _guard = services_file_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    load_persisted_services_unlocked()
+    match load_persisted_services_strict_unlocked() {
+        Ok(records) => records,
+        Err(err) => {
+            log::warn!("[local_models] Falling back to empty persisted services list: {err}");
+            Vec::new()
+        }
+    }
 }
 
 pub(crate) fn update_persisted_services<F, T>(mutator: F) -> Result<T, AppError>
@@ -88,10 +108,18 @@ where
     let _guard = services_file_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let mut records = load_persisted_services_unlocked();
+    let mut records = load_persisted_services_strict_unlocked()?;
     let res = mutator(&mut records)?;
     atomic_write_json(&services_file_path(), &records)?;
     Ok(res)
+}
+
+pub(crate) fn ollama_tag_matches(a: &str, b: &str) -> bool {
+    fn norm(s: &str) -> &str {
+        let t = s.trim();
+        t.strip_suffix(":latest").unwrap_or(t)
+    }
+    norm(a).eq_ignore_ascii_case(norm(b))
 }
 
 pub fn upsert_persisted_service(record: PersistedServiceRecord) -> Result<(), AppError> {
@@ -241,43 +269,47 @@ pub async fn probe_ollama(
             _ => HashMap::new(),
         };
 
-    let mut out = Vec::with_capacity(tags.models.len());
-    for model in tags.models {
-        let mut raw_ctx = 4096_u32;
-        if let Ok(show_resp) = client
-            .post(format!("{base}/api/show"))
-            .json(&serde_json::json!({ "model": model.name }))
-            .send()
-            .await
-        {
-            if show_resp.status().is_success() {
-                if let Ok(show_json) = show_resp.json::<serde_json::Value>().await {
-                    raw_ctx = parse_ollama_num_ctx_from_show(&show_json);
+    let show_futs = tags.models.into_iter().map(|model| {
+        let show_url = format!("{base}/api/show");
+        let ps_ctx_opt = ps_map.get(&model.name).copied().flatten();
+        async move {
+            let mut raw_ctx = 4096_u32;
+            if let Ok(show_resp) = client
+                .post(&show_url)
+                .json(&serde_json::json!({ "model": model.name }))
+                .send()
+                .await
+            {
+                if show_resp.status().is_success() {
+                    if let Ok(show_json) = show_resp.json::<serde_json::Value>().await {
+                        raw_ctx = parse_ollama_num_ctx_from_show(&show_json);
+                    }
                 }
             }
-        }
-        if let Some(Some(ps_ctx)) = ps_map.get(&model.name) {
-            if *ps_ctx >= raw_ctx {
-                raw_ctx = *ps_ctx;
+            if let Some(ps_ctx) = ps_ctx_opt {
+                if ps_ctx >= raw_ctx {
+                    raw_ctx = ps_ctx;
+                }
+            }
+            let base_tagless = model.name.strip_suffix(":latest").unwrap_or(&model.name);
+            if raw_ctx < MIN_CODING_CONTEXT_TOKENS
+                && (base_tagless.ends_with("-64k")
+                    || base_tagless.ends_with("-128k")
+                    || base_tagless.ends_with("-256k")
+                    || base_tagless.ends_with("-1m"))
+            {
+                raw_ctx = MIN_CODING_CONTEXT_TOKENS;
+            }
+            let (effective_context, needs_context_upgrade) = classify_observed_context(raw_ctx);
+            ProbedOllamaModel {
+                name: model.name,
+                size: model.size,
+                effective_context,
+                needs_context_upgrade,
             }
         }
-        let base_tagless = model.name.strip_suffix(":latest").unwrap_or(&model.name);
-        if raw_ctx < MIN_CODING_CONTEXT_TOKENS
-            && (base_tagless.ends_with("-64k")
-                || base_tagless.ends_with("-128k")
-                || base_tagless.ends_with("-256k")
-                || base_tagless.ends_with("-1m"))
-        {
-            raw_ctx = MIN_CODING_CONTEXT_TOKENS;
-        }
-        let (effective_context, needs_context_upgrade) = classify_observed_context(raw_ctx);
-        out.push(ProbedOllamaModel {
-            name: model.name,
-            size: model.size,
-            effective_context,
-            needs_context_upgrade,
-        });
-    }
+    });
+    let out = futures::future::join_all(show_futs).await;
 
     (version, out)
 }
@@ -415,7 +447,14 @@ pub async fn discover_services(
             .to_string();
         let persisted_rec = persisted_by_source
             .get(&candidate_primary)
-            .or_else(|| persisted_by_source.get(&candidate_tagless));
+            .or_else(|| persisted_by_source.get(&candidate_tagless))
+            .or_else(|| {
+                persisted.iter().find(|r| {
+                    !r.is_remote
+                        && r.engine == LocalEngine::Ollama
+                        && ollama_tag_matches(&r.served_name, &model.name)
+                })
+            });
         let source_id = persisted_rec
             .map(|r| r.source_id.clone())
             .unwrap_or(candidate_primary);
@@ -553,18 +592,33 @@ pub async fn discover_services(
         }
     }
 
-    for rec in persisted {
-        if seen_source_ids.contains(&rec.source_id) {
-            continue;
+    let remaining_persisted: Vec<PersistedServiceRecord> = persisted
+        .into_iter()
+        .filter(|rec| seen_source_ids.insert(rec.source_id.clone()))
+        .collect();
+    let probe_futs = remaining_persisted.into_iter().map(|rec| {
+        let client_ref = &client;
+        async move {
+            let clean_url = rec.endpoint_url.trim_end_matches('/').to_string();
+            let should_probe = !(rec.managed
+                && !rec.is_remote
+                && rec.pid.is_none()
+                && rec.engine != LocalEngine::Ollama);
+            let is_running = if should_probe {
+                probe_openai_compat(client_ref, &clean_url)
+                    .await
+                    .is_some_and(|entries| {
+                        entries
+                            .iter()
+                            .any(|e| e.id.eq_ignore_ascii_case(&rec.served_name))
+                    })
+            } else {
+                false
+            };
+            (rec, clean_url, is_running)
         }
-        let clean_url = rec.endpoint_url.trim_end_matches('/').to_string();
-        let probe = probe_openai_compat(&client, &clean_url).await;
-        let is_running = probe.is_some_and(|entries| {
-            entries
-                .iter()
-                .any(|e| e.id.eq_ignore_ascii_case(&rec.served_name))
-        });
-        seen_source_ids.insert(rec.source_id.clone());
+    });
+    for (rec, clean_url, is_running) in futures::future::join_all(probe_futs).await {
         let bound_tools = bindings_by_source
             .remove(&rec.source_id)
             .unwrap_or_default();

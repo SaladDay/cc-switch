@@ -102,6 +102,7 @@ interface ServiceDetailSheetProps {
   service: LocalService | null;
   gpus?: GpuDescriptor[];
   isBusy?: boolean;
+  keepAlivePending?: boolean;
   onBindTools: (service: LocalService) => void;
   onToggleKeepAlive: (sourceId: string, keepAlive: boolean) => void;
   onStartService: (sourceId: string) => void;
@@ -116,6 +117,7 @@ export function ServiceDetailSheet({
   service,
   gpus,
   isBusy = false,
+  keepAlivePending = false,
   onBindTools,
   onToggleKeepAlive,
   onStartService,
@@ -132,6 +134,7 @@ export function ServiceDetailSheet({
   );
   const [testError, setTestError] = useState<string | null>(null);
   const testReqIdRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     testReqIdRef.current += 1;
@@ -139,7 +142,16 @@ export function ServiceDetailSheet({
     setTestResult(null);
     setTestError(null);
     setCopiedField(null);
+    setShowAdvanced(false);
   }, [service?.sourceId, open]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!service) return null;
 
@@ -147,10 +159,13 @@ export function ServiceDetailSheet({
     try {
       await navigator.clipboard.writeText(value);
       setCopiedField(field);
-      setTimeout(
-        () => setCopiedField((prev) => (prev === field ? null : prev)),
-        1500,
-      );
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedField((prev) => (prev === field ? null : prev));
+        copyTimerRef.current = null;
+      }, 1500);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     }
@@ -312,6 +327,7 @@ export function ServiceDetailSheet({
               </span>
               <Switch
                 checked={service.keepAlive}
+                disabled={keepAlivePending || isBusy}
                 onCheckedChange={(v) => onToggleKeepAlive(service.sourceId, v)}
               />
             </div>
@@ -333,7 +349,9 @@ export function ServiceDetailSheet({
             {showAdvanced && (
               <div className="space-y-2 border-t border-border px-3.5 py-3 text-caption text-fg-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span>{t("localModels.detail.endpoint")}</span>
+                  <span className="shrink-0">
+                    {t("localModels.detail.endpoint")}
+                  </span>
                   <div className="flex min-w-0 items-center gap-1.5">
                     <code className="truncate font-mono text-fg-1">
                       {service.endpointUrl}
@@ -355,7 +373,9 @@ export function ServiceDetailSheet({
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span>{t("localModels.detail.servedName")}</span>
+                  <span className="shrink-0">
+                    {t("localModels.detail.servedName")}
+                  </span>
                   <div className="flex min-w-0 items-center gap-1.5">
                     <code className="truncate font-mono text-fg-1">
                       {service.servedName}
@@ -444,6 +464,7 @@ export function ServiceDetailSheet({
                 disabled={isBusy}
                 onClick={() => onStopService(service.sourceId)}
               >
+                {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {t("localModels.actions.stop")}
               </Button>
             )}
@@ -454,6 +475,7 @@ export function ServiceDetailSheet({
                 disabled={isBusy}
                 onClick={() => onStartService(service.sourceId)}
               >
+                {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {service.status === "tunnelDisconnected"
                   ? t("localModels.actions.reconnectTunnel")
                   : t("localModels.actions.start")}

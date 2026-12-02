@@ -52,8 +52,12 @@ export function BindToolsDialog({
 
   if (!service) return null;
 
+  const isServiceOffline =
+    service.status !== "running" && service.status !== "external";
+
   const toggle = (appId: BindableAppId, checked: boolean) => {
     if (appId === "gemini") return;
+    if (checked && isServiceOffline) return;
     setSelected((prev) =>
       checked
         ? Array.from(new Set([...prev, appId]))
@@ -83,6 +87,14 @@ export function BindToolsDialog({
         </DialogHeader>
 
         <div className="space-y-3 px-6 py-2">
+          {isServiceOffline && (
+            <div
+              data-testid="bind-offline-notice"
+              className="rounded-control bg-warning-soft px-3 py-2 text-caption text-warning-text"
+            >
+              {t("localModels.bind.offlineNotice")}
+            </div>
+          )}
           {service.needsContextUpgrade && service.engine === "ollama" && (
             <div className="rounded-control bg-warning-soft px-3 py-2 text-caption text-warning-text">
               {t("localModels.bind.autoUpgradeNotice")}
@@ -96,8 +108,9 @@ export function BindToolsDialog({
 
           <div className="space-y-2">
             {BINDABLE_TOOL_IDS.map((toolId) => {
-              const disabled = toolId === "gemini";
-              const checked = !disabled && selected.includes(toolId);
+              const checked = toolId !== "gemini" && selected.includes(toolId);
+              const disabled =
+                toolId === "gemini" || (isServiceOffline && !checked);
               return (
                 <label
                   key={toolId}

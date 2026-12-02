@@ -202,6 +202,15 @@ impl RequestContext {
                     .cloned()
                     .ok_or(ProxyError::NoAvailableProvider)?;
 
+                if provider
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.local_source.as_ref())
+                    .is_some()
+                {
+                    app_config.auto_failover_enabled = false;
+                }
+
                 log::debug!(
                     "[{}] Provider: {}, model: {}, failover chain: {} providers, session: {}",
                     tag,

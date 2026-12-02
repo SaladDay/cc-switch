@@ -6,9 +6,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BindToolsDialog } from "@/components/local-models/BindToolsDialog";
 import { DeployProgressSheet } from "@/components/local-models/DeployProgressSheet";
+import { DevicePicker } from "@/components/local-models/DevicePicker";
+import { DiscoverModelsList } from "@/components/local-models/DiscoverModelsList";
 import { InstallRecipeSheet } from "@/components/local-models/InstallRecipeSheet";
 import { LocalModelsPage } from "@/components/local-models/LocalModelsPage";
 import { MoreModelsSheet } from "@/components/local-models/MoreModelsSheet";
@@ -16,6 +19,14 @@ import { MyModelsList } from "@/components/local-models/MyModelsList";
 import { ParetoChart } from "@/components/local-models/ParetoChart";
 import { RemoveModelDialog } from "@/components/local-models/RemoveModelDialog";
 import { ServiceDetailSheet } from "@/components/local-models/ServiceDetailSheet";
+import deLocale from "@/i18n/locales/de.json";
+import enLocale from "@/i18n/locales/en.json";
+import jaLocale from "@/i18n/locales/ja.json";
+import koLocale from "@/i18n/locales/ko.json";
+import ruLocale from "@/i18n/locales/ru.json";
+import trLocale from "@/i18n/locales/tr.json";
+import zhTwLocale from "@/i18n/locales/zh-TW.json";
+import zhLocale from "@/i18n/locales/zh.json";
 import {
   localModelsApi,
   type DeployProgressEvent,
@@ -990,5 +1001,351 @@ describe("LocalModelsPage", () => {
       );
     });
     shell.unmount();
+  });
+
+  it("covers cancelled/failed/ready deploy UX, offline binding, bound stop confirmation, SSH removal & 8-locale parity", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    // 1. DeployProgressSheet cancelled vs failed vs ready + bound pills
+    const onNavigate = vi.fn();
+    const sheetView = render(
+      <DeployProgressSheet
+        open
+        onOpenChange={vi.fn()}
+        progress={{
+          jobId: "job-cancel",
+          modelId: "qwen3-8b",
+          recipeId: "llamacpp-q4km",
+          engine: "llama_cpp",
+          sourceId: "ccs-local:llamacpp-local-qwen3-8b",
+          stage: "cancelled",
+          progressPct: 45,
+          message: "Cancelled",
+          error: null,
+          boundTools: [],
+        }}
+        modelDisplayName="Qwen3-8B"
+        onCancelDeploy={vi.fn()}
+        onBindAfterReady={vi.fn()}
+        onNavigateToApp={onNavigate}
+      />,
+    );
+    const cancelledNotice = screen.getByTestId("deploy-cancelled-notice");
+    expect(cancelledNotice).toBeInTheDocument();
+    expect(cancelledNotice.className).not.toContain("bg-danger");
+    expect(screen.queryByTestId("deploy-error-guidance")).toBeNull();
+
+    sheetView.rerender(
+      <DeployProgressSheet
+        open
+        onOpenChange={vi.fn()}
+        progress={{
+          jobId: "job-fail",
+          modelId: "qwen3-8b",
+          recipeId: "llamacpp-q4km",
+          engine: "llama_cpp",
+          sourceId: "ccs-local:llamacpp-local-qwen3-8b",
+          stage: "failed",
+          progressPct: 30,
+          message: "Failed",
+          error: "Permission denied (publickey) connecting to host",
+          boundTools: [],
+        }}
+        modelDisplayName="Qwen3-8B"
+        onCancelDeploy={vi.fn()}
+        onBindAfterReady={vi.fn()}
+        onNavigateToApp={onNavigate}
+      />,
+    );
+    const guidance = screen.getByTestId("deploy-error-guidance");
+    expect(guidance).toHaveTextContent("localModels.errorGuide.sshTitle");
+    expect(guidance).toHaveTextContent(
+      "localModels.errorGuide.technicalDetails",
+    );
+
+    sheetView.rerender(
+      <DeployProgressSheet
+        open
+        onOpenChange={vi.fn()}
+        progress={{
+          jobId: "job-ready-unbound",
+          modelId: "qwen3-8b",
+          recipeId: "llamacpp-q4km",
+          engine: "llama_cpp",
+          sourceId: "ccs-local:llamacpp-local-qwen3-8b",
+          stage: "ready",
+          progressPct: 100,
+          message: "Ready",
+          error: null,
+          boundTools: [],
+        }}
+        modelDisplayName="Qwen3-8B"
+        onCancelDeploy={vi.fn()}
+        onBindAfterReady={vi.fn()}
+        onNavigateToApp={onNavigate}
+      />,
+    );
+    expect(screen.getByTestId("deploy-bind-tools-btn").className).toContain(
+      "bg-action",
+    );
+
+    sheetView.rerender(
+      <DeployProgressSheet
+        open
+        onOpenChange={vi.fn()}
+        progress={{
+          jobId: "job-ready-bound",
+          modelId: "qwen3-8b",
+          recipeId: "llamacpp-q4km",
+          engine: "llama_cpp",
+          sourceId: "ccs-local:llamacpp-local-qwen3-8b",
+          stage: "ready",
+          progressPct: 100,
+          message: "Ready",
+          error: null,
+          boundTools: ["claude", "codex"],
+        }}
+        modelDisplayName="Qwen3-8B"
+        onCancelDeploy={vi.fn()}
+        onBindAfterReady={vi.fn()}
+        onNavigateToApp={onNavigate}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+    expect(onNavigate).toHaveBeenCalledWith("claude");
+    sheetView.unmount();
+
+    // 2. Offline BindToolsDialog allows unbinding bound tool and blocks enabling new tools
+    const stoppedBoundService: LocalService = {
+      ...MOCK_OVERVIEW.services[0],
+      status: "stopped",
+      boundTools: [
+        { appType: "claude", providerId: "local-1", isCurrent: true },
+      ],
+    };
+    const bindView = render(
+      <BindToolsDialog
+        open
+        onOpenChange={vi.fn()}
+        service={stoppedBoundService}
+        isSubmitting={false}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("bind-offline-notice")).toBeInTheDocument();
+    expect(screen.getByTestId("bind-tool-checkbox-codex")).toBeDisabled();
+    expect(screen.getByTestId("bind-tool-checkbox-claude")).not.toBeDisabled();
+    bindView.unmount();
+
+    // 3. DiscoverModelsList unreachable SSH & non-NVIDIA SSH empty states
+    const unreachableDevice = {
+      ...MOCK_OVERVIEW.devices[0],
+      deviceId: "ssh-down",
+      kind: "ssh" as const,
+      vendor: "nvidia" as const,
+      reachable: false,
+      errorMessage: "ssh connection refused",
+    };
+    const discoverView = render(
+      <DiscoverModelsList
+        models={[]}
+        activeDevice={unreachableDevice}
+        hoveredModelId={null}
+        onHoverModel={vi.fn()}
+        onSelectInstall={vi.fn()}
+        onManageInstalled={vi.fn()}
+        onOpenMore={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("localModels.discover.emptyUnreachable"),
+    ).toBeInTheDocument();
+    discoverView.rerender(
+      <DiscoverModelsList
+        models={[]}
+        activeDevice={{
+          ...unreachableDevice,
+          reachable: true,
+          vendor: "cpu",
+        }}
+        hoveredModelId={null}
+        onHoverModel={vi.fn()}
+        onSelectInstall={vi.fn()}
+        onManageInstalled={vi.fn()}
+        onOpenMore={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("localModels.discover.emptySshNonNvidia"),
+    ).toBeInTheDocument();
+    discoverView.unmount();
+
+    // 4. InstallRecipeSheet disables confirm-deploy-btn when SSH container engine is missing
+    const sshModelMissingDocker: DiscoverModel = {
+      ...MOCK_OVERVIEW.discoverModels[0],
+      modelId: "qwen3-32b",
+      displayName: "Qwen3-32B",
+      recommendedEngine: "vllm",
+      installOptions: [
+        {
+          ...makeInstallOption("vllm-4bit", "vllm", "AWQ-4bit", 18, 95),
+          engineInstalled: false,
+        },
+      ],
+    };
+    const installView = render(
+      <InstallRecipeSheet
+        open
+        onOpenChange={vi.fn()}
+        model={sshModelMissingDocker}
+        deviceId="ssh-1"
+        deviceKind="ssh"
+        isSubmitting={false}
+        onConfirmDeploy={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("confirm-deploy-btn")).toBeDisabled();
+    installView.unmount();
+
+    // 5. DevicePicker closes menu on remove SSH + LocalModelsPage confirms bound stop & lists affected SSH services
+    const onRemoveSsh = vi.fn();
+    const pickerView = render(
+      <DevicePicker
+        devices={[
+          MOCK_OVERVIEW.devices[0],
+          {
+            ...MOCK_OVERVIEW.devices[0],
+            deviceId: "ssh-gpu-box",
+            displayName: "Lab GPU",
+            kind: "ssh",
+            vendor: "nvidia",
+            sshTarget: "alice@gpu-box",
+          },
+        ]}
+        activeDeviceId="local"
+        onSelectDevice={vi.fn()}
+        onOpenAddSsh={vi.fn()}
+        onRemoveSshDevice={onRemoveSsh}
+      />,
+    );
+    const user = userEvent.setup();
+    const pickerTrigger = screen.getByTestId("device-picker-trigger");
+    await user.click(pickerTrigger);
+    const removeBtn = await screen.findByLabelText("localModels.ssh.remove");
+    await user.click(removeBtn);
+    expect(onRemoveSsh).toHaveBeenCalledWith("ssh-gpu-box");
+    await waitFor(() => {
+      expect(screen.queryByLabelText("localModels.ssh.remove")).toBeNull();
+    });
+    pickerView.unmount();
+
+    const stopMock = vi
+      .spyOn(localModelsApi, "stopService")
+      .mockResolvedValue(undefined);
+    vi.spyOn(localModelsApi, "getOverview").mockResolvedValue({
+      ...MOCK_OVERVIEW,
+      devices: [
+        MOCK_OVERVIEW.devices[0],
+        {
+          ...MOCK_OVERVIEW.devices[0],
+          deviceId: "ssh-gpu-box",
+          displayName: "Lab GPU",
+          kind: "ssh",
+          vendor: "nvidia",
+          sshTarget: "alice@gpu-box",
+        },
+      ],
+      services: [
+        {
+          ...MOCK_OVERVIEW.services[0],
+          sourceId: "ccs-local:llamacpp-local-bound",
+          displayName: "Qwen3-8B",
+          engine: "llama_cpp",
+          managed: true,
+          boundTools: [
+            { appType: "claude", providerId: "local-bound", isCurrent: true },
+          ],
+        },
+        {
+          ...MOCK_OVERVIEW.services[0],
+          sourceId: "ccs-local:vllm-ssh-gpu-box-qwen",
+          deviceId: "ssh-gpu-box",
+          displayName: "Remote Qwen",
+          engine: "vllm",
+          managed: true,
+          isRemote: true,
+          sshTarget: "alice@gpu-box",
+          boundTools: [],
+        },
+      ],
+    });
+
+    const pageView = render(
+      <QueryClientProvider client={queryClient}>
+        <LocalModelsPage onNavigateToApp={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const modelsTab = await screen.findByRole("tab", {
+      name: /localModels\.tabs\.myModels/,
+    });
+    fireEvent.click(modelsTab);
+    fireEvent.click(
+      await screen.findByTestId(
+        "detail-service-ccs-local:llamacpp-local-bound",
+      ),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "localModels.actions.stop" }),
+    );
+    const confirmStopBtn = await screen.findByTestId("confirm-stop-bound-btn");
+    fireEvent.click(confirmStopBtn);
+    await waitFor(() => {
+      expect(stopMock).toHaveBeenCalledWith("ccs-local:llamacpp-local-bound");
+      expect(vi.mocked(toast.success)).toHaveBeenCalledWith(
+        "localModels.stop.disconnectedSuccess",
+      );
+    });
+
+    // Close ServiceDetailSheet and switch back to Discover tab where DevicePicker lives
+    await user.click(screen.getByLabelText("common.close"));
+    await user.click(
+      screen.getByRole("tab", { name: /localModels\.tabs\.discover/ }),
+    );
+    const pageTrigger = await screen.findByTestId("device-picker-trigger");
+    await user.click(pageTrigger);
+    await user.click(await screen.findByLabelText("localModels.ssh.remove"));
+    expect(
+      await screen.findByText("localModels.ssh.removeAffectedServices"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("localModels.ssh.removeConfirmMessage"),
+    ).toBeInTheDocument();
+    pageView.unmount();
+
+    // 6. Verify 8-locale JSON parity under localModels
+    const flattenKeys = (obj: unknown, prefix = ""): string[] => {
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+        return prefix ? [prefix] : [];
+      }
+      return Object.entries(obj).flatMap(([k, v]) =>
+        flattenKeys(v, prefix ? `${prefix}.${k}` : k),
+      );
+    };
+    const baseKeys = flattenKeys(enLocale.localModels).sort();
+    for (const loc of [
+      zhLocale,
+      zhTwLocale,
+      jaLocale,
+      koLocale,
+      deLocale,
+      ruLocale,
+      trLocale,
+    ]) {
+      expect(flattenKeys(loc.localModels).sort()).toEqual(baseKeys);
+    }
+    expect("windowsDllTitle" in koLocale.localModels.errorGuide).toBe(true);
+    expect("technicalDetails" in koLocale.localModels.errorGuide).toBe(true);
   });
 });

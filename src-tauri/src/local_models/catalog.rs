@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 
 use super::domain::{
     calc_vram_budget_from_gpus, compute_pareto_frontier_ids, compute_safe_auto_context,
-    estimate_vram, ContextTokens, EngineRuntimeClass, GpuSlot, KvArch, KvDtype, GIB_BYTES,
+    estimate_vram, select_free_gpus_for_tp_budget, usable_gpu_vram_gb, ContextTokens,
+    EngineRuntimeClass, GpuSlot, KvArch, KvDtype, GIB_BYTES,
 };
 use super::types::{
     DeviceKind, DeviceNodeDto, DiscoverModelDto, FitStatus, HardwareVendor, LocalEngine,
@@ -68,6 +69,10 @@ pub struct Catalog {
 #[serde(rename_all = "camelCase")]
 pub struct CatalogStats {
     pub model_count: usize,
+    #[serde(default)]
+    pub recipe_count: usize,
+    #[serde(default)]
+    pub benchmark_count: usize,
     #[serde(default, rename = "modelsSupporting1MContext")]
     pub models_supporting_1m_context: usize,
 }
@@ -169,6 +174,10 @@ pub struct CatalogRecipe {
     pub status: CatalogStatus,
 }
 
+fn default_one_u32() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogArtifact {
@@ -176,7 +185,15 @@ pub struct CatalogArtifact {
     pub repo: String,
     pub weight_gb: f64,
     #[serde(default)]
+    pub download_gb: Option<f64>,
+    #[serde(default)]
     pub file_pattern: Option<String>,
+}
+
+impl CatalogArtifact {
+    pub fn disk_download_gb(&self) -> f64 {
+        self.download_gb.unwrap_or(self.weight_gb)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -193,6 +210,8 @@ pub struct CatalogContextPolicy {
 pub struct CatalogBenchmark {
     pub model_id: String,
     pub sku_id: String,
+    #[serde(default = "default_one_u32")]
+    pub gpu_count: u32,
     pub recipe_id: String,
     pub median_decode_tok_s: f64,
 }
@@ -200,6 +219,8 @@ pub struct CatalogBenchmark {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogSkuRecommendation {
+    #[serde(default = "default_one_u32")]
+    pub gpu_count: u32,
     pub fit_models: Vec<CatalogSkuFitModel>,
 }
 
@@ -346,6 +367,26 @@ const fn engine_priority_rank(engine: LocalEngine, kind: DeviceKind) -> u8 {
     }
 }
 
+fn gpus_are_homogeneous(device: &DeviceNodeDto) -> bool {
+    let Some(first) = device.gpus.first() else {
+        return true;
+    };
+    device.gpus.iter().all(|g| {
+        g.name.eq_ignore_ascii_case(&first.name)
+            && (g.total_vram_gb - first.total_vram_gb).abs() <= 2.0
+    })
+}
+
+fn sku_matches_device(sku_gpu_count: u32, device: &DeviceNodeDto) -> bool {
+    if !gpus_are_homogeneous(device) {
+        return false;
+    }
+    if device.vendor == HardwareVendor::Apple || device.gpus.is_empty() {
+        return sku_gpu_count <= 1;
+    }
+    device.gpus.len() == sku_gpu_count as usize
+}
+
 fn estimate_decode_tok_s(
     model: &CatalogModel,
     recipe: &CatalogRecipe,
@@ -353,7 +394,10 @@ fn estimate_decode_tok_s(
 ) -> f64 {
     if let Some(sku_id) = &device.matched_sku_id {
         if let Some(bench) = CATALOG.benchmarks.iter().find(|b| {
-            b.model_id == model.model_id && &b.sku_id == sku_id && b.recipe_id == recipe.recipe_id
+            b.model_id == model.model_id
+                && &b.sku_id == sku_id
+                && b.recipe_id == recipe.recipe_id
+                && sku_matches_device(b.gpu_count, device)
         }) {
             return (bench.median_decode_tok_s * 10.0).round() / 10.0;
         }
@@ -386,23 +430,35 @@ pub fn discover_models_for_device(
     device: &DeviceNodeDto,
     services: &[LocalServiceDto],
 ) -> Vec<DiscoverModelDto> {
+    if !device.reachable {
+        return Vec::new();
+    }
+
+    let gpu_slots: Vec<GpuSlot> = device
+        .gpus
+        .iter()
+        .map(|g| GpuSlot {
+            index: g.index,
+            total_vram_gb: g.total_vram_gb,
+            free_vram_gb: g.free_vram_gb,
+            in_use_by_external: g.in_use_by_external,
+        })
+        .collect();
+
     let (budget_gb, active_gpu_count) =
-        if device.vendor == HardwareVendor::Nvidia && !device.gpus.is_empty() {
-            let slots: Vec<GpuSlot> = device
-                .gpus
-                .iter()
-                .map(|g| GpuSlot {
-                    index: g.index,
-                    total_vram_gb: g.total_vram_gb,
-                    free_vram_gb: g.free_vram_gb,
-                    in_use_by_external: g.in_use_by_external,
-                })
-                .collect();
-            let idle_count = slots
+        if device.vendor == HardwareVendor::Nvidia && !gpu_slots.is_empty() {
+            let idle_count = gpu_slots
                 .iter()
                 .filter(|g| !g.in_use_by_external && g.free_vram_gb >= 1.0)
                 .count();
-            (calc_vram_budget_from_gpus(&slots), idle_count.max(1))
+            let raw_budget = calc_vram_budget_from_gpus(&gpu_slots);
+            let eff_budget =
+                if raw_budget <= 0.0 && device.kind == DeviceKind::Local && gpu_slots.len() == 1 {
+                    device.memory_pool_gb.max(1.0)
+                } else {
+                    raw_budget
+                };
+            (eff_budget, idle_count.max(1))
         } else {
             (device.memory_pool_gb.max(1.0), device.gpus.len().max(1))
         };
@@ -419,6 +475,7 @@ pub fn discover_models_for_device(
         .matched_sku_id
         .as_deref()
         .and_then(|sku_id| CATALOG.sku_recommendations.get(sku_id))
+        .filter(|rec| sku_matches_device(rec.gpu_count, device))
         .map(|rec| {
             rec.fit_models
                 .iter()
@@ -477,35 +534,154 @@ pub fn discover_models_for_device(
                     .unwrap_or(KvDtype::Q8);
                 let weight_bytes = (recipe.artifact.weight_gb * (GIB_BYTES as f64)).round() as u64;
                 let rc = runtime_class_for(recipe.engine, device.vendor);
-                let vram_params = super::domain::VramBudgetParams {
-                    weight_bytes,
-                    kv_arch,
-                    kv: kv_dtype,
-                    tp,
-                    runtime_class: rc,
-                    budget_bytes,
-                };
-                let safe_ctx = compute_safe_auto_context(
-                    &vram_params,
-                    max_ctx,
-                    recipe
-                        .context_policy
-                        .default_auto_cap_tokens
-                        .max(ContextTokens::K64.get()),
-                );
-                let est = estimate_vram(&vram_params, ContextTokens::K64, 1);
-                let est_vram_gb_at_64k =
-                    ((est.total_bytes as f64) / (GIB_BYTES as f64) * 10.0).round() / 10.0;
-                let fit_status = if safe_ctx.is_some() {
-                    if est.utilization_pct <= 78.0 {
-                        FitStatus::Fit
-                    } else {
-                        FitStatus::Tight
+                let (fit_status, safe_ctx, est_vram_gb_at_64k) = if device.kind == DeviceKind::Ssh
+                    && device.vendor == HardwareVendor::Nvidia
+                    && !gpu_slots.is_empty()
+                {
+                    let supported_tp = recipe
+                        .launch_template
+                        .as_ref()
+                        .map(|lt| lt.supported_tp_degrees.as_slice())
+                        .unwrap_or(&[]);
+                    let required_gb_for = |tp_val: NonZeroU8, ctx: ContextTokens| {
+                        let est = estimate_vram(
+                            &super::domain::VramBudgetParams {
+                                weight_bytes,
+                                kv_arch,
+                                kv: kv_dtype,
+                                tp: tp_val,
+                                runtime_class: rc,
+                                budget_bytes: u64::MAX,
+                            },
+                            ctx,
+                            1,
+                        );
+                        ((est.total_bytes as f64 / GIB_BYTES as f64) * 10.0).ceil() / 10.0
+                    };
+                    let cap = max_ctx
+                        .min(
+                            recipe
+                                .context_policy
+                                .default_auto_cap_tokens
+                                .max(ContextTokens::K64.get()),
+                        )
+                        .max(ContextTokens::K64.get());
+                    let mut best_safe: Option<ContextTokens> = None;
+                    for ctx_candidate in [
+                        ContextTokens::M1,
+                        ContextTokens::K256,
+                        ContextTokens::K128,
+                        ContextTokens::K64,
+                    ] {
+                        if ctx_candidate.get() > cap {
+                            continue;
+                        }
+                        if select_free_gpus_for_tp_budget(&gpu_slots, supported_tp, |tp_val| {
+                            required_gb_for(tp_val, ctx_candidate)
+                        })
+                        .is_ok()
+                        {
+                            best_safe = Some(ctx_candidate);
+                            break;
+                        }
                     }
-                } else if est.total_bytes <= budget_bytes {
-                    FitStatus::Tight
+
+                    let picked_64k =
+                        select_free_gpus_for_tp_budget(&gpu_slots, supported_tp, |tp_val| {
+                            required_gb_for(tp_val, ContextTokens::K64)
+                        })
+                        .ok();
+                    if let Some(picked_indices) = picked_64k {
+                        let picked_tp = NonZeroU8::new(picked_indices.len().clamp(1, 8) as u8)
+                            .unwrap_or(NonZeroU8::MIN);
+                        let picked_budget_gb: f64 = picked_indices
+                            .iter()
+                            .filter_map(|idx| gpu_slots.iter().find(|g| g.index == *idx))
+                            .map(usable_gpu_vram_gb)
+                            .sum();
+                        let picked_budget_bytes =
+                            ((picked_budget_gb * (GIB_BYTES as f64)).round() as u64).max(1);
+                        let est = estimate_vram(
+                            &super::domain::VramBudgetParams {
+                                weight_bytes,
+                                kv_arch,
+                                kv: kv_dtype,
+                                tp: picked_tp,
+                                runtime_class: rc,
+                                budget_bytes: picked_budget_bytes,
+                            },
+                            ContextTokens::K64,
+                            1,
+                        );
+                        let est_gb =
+                            ((est.total_bytes as f64) / (GIB_BYTES as f64) * 10.0).round() / 10.0;
+                        let fit = if best_safe.is_some() {
+                            if est.utilization_pct <= 78.0 {
+                                FitStatus::Fit
+                            } else {
+                                FitStatus::Tight
+                            }
+                        } else {
+                            FitStatus::Tight
+                        };
+                        (fit, best_safe, est_gb)
+                    } else {
+                        let preview_tp = supported_tp
+                            .iter()
+                            .copied()
+                            .filter(|&d| (d as usize) <= gpu_slots.len())
+                            .max()
+                            .and_then(|d| u8::try_from(d).ok())
+                            .and_then(NonZeroU8::new)
+                            .unwrap_or(tp);
+                        let est = estimate_vram(
+                            &super::domain::VramBudgetParams {
+                                weight_bytes,
+                                kv_arch,
+                                kv: kv_dtype,
+                                tp: preview_tp,
+                                runtime_class: rc,
+                                budget_bytes,
+                            },
+                            ContextTokens::K64,
+                            1,
+                        );
+                        let est_gb =
+                            ((est.total_bytes as f64) / (GIB_BYTES as f64) * 10.0).round() / 10.0;
+                        (FitStatus::NoFit, None, est_gb)
+                    }
                 } else {
-                    FitStatus::NoFit
+                    let vram_params = super::domain::VramBudgetParams {
+                        weight_bytes,
+                        kv_arch,
+                        kv: kv_dtype,
+                        tp,
+                        runtime_class: rc,
+                        budget_bytes,
+                    };
+                    let safe_ctx = compute_safe_auto_context(
+                        &vram_params,
+                        max_ctx,
+                        recipe
+                            .context_policy
+                            .default_auto_cap_tokens
+                            .max(ContextTokens::K64.get()),
+                    );
+                    let est = estimate_vram(&vram_params, ContextTokens::K64, 1);
+                    let est_vram_gb_at_64k =
+                        ((est.total_bytes as f64) / (GIB_BYTES as f64) * 10.0).round() / 10.0;
+                    let fit_status = if safe_ctx.is_some() {
+                        if est.utilization_pct <= 78.0 {
+                            FitStatus::Fit
+                        } else {
+                            FitStatus::Tight
+                        }
+                    } else if est.total_bytes <= budget_bytes {
+                        FitStatus::Tight
+                    } else {
+                        FitStatus::NoFit
+                    };
+                    (fit_status, safe_ctx, est_vram_gb_at_64k)
                 };
 
                 let engine_installed = installed_engines.contains(&recipe.engine);

@@ -5305,8 +5305,8 @@
   },
   "localModels": {
     "title": "로컬 모델",
-    "helpLabel": "Local model help",
-    "helpContent": "Detect models running on this device or remote SSH machines, install recommended coding models with safe context windows, and bind them into your AI coding tools with one click.",
+    "helpLabel": "로컬 모델 도움말",
+    "helpContent": "이 기기나 원격 SSH 머신에 있는 모델을 감지하고, 안전한 컨텍스트 길이로 추천 코딩 모델을 설치해 AI 코딩 도구에 원클릭으로 연결합니다.",
     "loading": "하드웨어와 로컬 서비스를 스캔하는 중...",
     "installed": "설치됨",
     "recommended": "추천",
@@ -5366,10 +5366,11 @@
       "frontierLegend": "추천 프런티어",
       "candidateLegend": "기타 옵션",
       "baselineLegend": "클라우드 기준",
-      "yAxis": "Coding score",
+      "yAxis": "코딩 점수",
       "xAxis": "속도 tok/s",
-      "ariaLabel": "Pareto frontier chart comparing coding score and speed",
-      "scoreValue": "점수 {{score}}"
+      "ariaLabel": "코딩 점수와 속도를 비교하는 파레토 프런티어 차트",
+      "scoreValue": "점수 {{score}}",
+      "pointAriaLabel": "{{name}}, 코딩 점수 {{score}}, 속도 {{speed}} tok/s"
     },
     "discover": {
       "title": "모델 탐색",
@@ -5381,7 +5382,10 @@
       "scoreMetric": "코딩 {{score}}",
       "speedMetric": "약 {{speed}} tok/s",
       "memoryMetric": "약 {{gb}} GB 메모리",
-      "vramMetric": "약 {{gb}} GB VRAM"
+      "vramMetric": "약 {{gb}} GB VRAM",
+      "emptyUnreachable": "이 SSH 머신에 연결할 수 없습니다. 위의 네트워크나 SSH 설정을 확인한 뒤 새로고침을 누르세요.",
+      "emptySshNonNvidia": "원격 SSH 배포에는 NVIDIA GPU, Docker, NVIDIA Container Toolkit이 필요합니다.",
+      "detectedVram": "감지된 사용 가능 VRAM: {{gb}} GB"
     },
     "install": {
       "engineLabel": "런타임 선택",
@@ -5397,12 +5401,12 @@
     },
     "deploy": {
       "title": "모델 배포 중",
-      "stagePreparing": "Preparing runtime",
+      "stagePreparing": "런타임 준비 중",
       "stageInstallingEngine": "런타임 엔진 설치 중",
-      "stageDownloading": "Downloading model weights",
-      "stageConfiguring": "Configuring coding context",
-      "stageStarting": "Starting local server",
-      "stageVerifying": "Verifying endpoint",
+      "stageDownloading": "모델 가중치 다운로드 중",
+      "stageConfiguring": "코딩 컨텍스트 구성 중",
+      "stageStarting": "로컬 서버 시작 중",
+      "stageVerifying": "엔드포인트 확인 중",
       "stageReady": "준비 완료",
       "stageFailed": "배포 실패",
       "stageCancelled": "배포 취소됨",
@@ -5411,17 +5415,22 @@
       "autoBoundLabel": "자동으로 연결된 도구",
       "viewMyModels": "내 모델 보기",
       "viewProgress": "진행 상황 보기",
-      "backgroundReadyToast": "백그라운드 모델 배포가 완료되었습니다"
+      "backgroundReadyToast": "백그라운드 모델 배포가 완료되었습니다",
+      "readyTitle": "모델 준비 완료",
+      "readyNextStep": "지금 바로 응답 테스트를 실행하거나 코딩 도구에 연결할 수 있습니다.",
+      "cancelling": "취소 중...",
+      "cancelledNotice": "완료 전에 배포가 취소되었으며 실행 중인 서비스가 남아 있지 않습니다.",
+      "deployingButton": "배포 중..."
     },
     "detail": {
-      "engine": "Runtime",
-      "status": "Status",
+      "engine": "런타임",
+      "status": "상태",
       "contextWindow": "컨텍스트 크기",
-      "diskSize": "Model size",
+      "diskSize": "모델 크기",
       "boundTools": "연결된 도구",
-      "advanced": "Advanced connection info",
-      "endpoint": "Endpoint URL",
-      "servedName": "Model identifier",
+      "advanced": "고급 연결 정보",
+      "endpoint": "엔드포인트 URL",
+      "servedName": "모델 식별자",
       "sshTarget": "SSH 호스트",
       "gpuIndices": "할당된 GPU",
       "externalGpuInUse": "외부 GPU 사용 중"
@@ -5433,36 +5442,37 @@
       "failed": "모델 테스트 실패"
     },
     "more": {
-      "title": "All Models",
-      "searchPlaceholder": "Search models...",
-      "filterAll": "All",
-      "filterFitOnly": "Fits my device",
+      "title": "모든 모델",
+      "searchPlaceholder": "모델 검색...",
+      "filterAll": "전체",
+      "filterFitOnly": "내 기기 호환",
       "emptySearch": "일치하는 모델이 없습니다",
       "memoryNeededVsAvailable": "필요 약 {{needed}} GB / 사용 가능 {{available}} GB"
     },
     "bind": {
       "title": "{{name}} 도구 연결",
-      "autoUpgradeNotice": "Ollama context will be configured automatically so coding agents never truncate early.",
+      "autoUpgradeNotice": "코딩 에이전트가 중간에 잘리지 않도록 Ollama 컨텍스트 길이를 자동으로 설정합니다.",
       "confirm": "연결 적용",
       "success": "선택한 도구에 로컬 모델을 연결했습니다",
       "unboundSuccess": "모든 도구에서 로컬 모델 연결을 해제했습니다",
       "unsupported": "지원 예정",
-      "proxyAutoEnableNotice": "프로토콜 변환 및 KV 캐시 유지를 위해 CC Switch 로컬 프록시를 자동으로 통해 연결됩니다."
+      "proxyAutoEnableNotice": "프로토콜 변환 및 KV 캐시 유지를 위해 CC Switch 로컬 프록시를 자동으로 통해 연결됩니다.",
+      "offlineNotice": "새 코딩 도구를 연결하려면 먼저 모델 서비스를 시작하세요. 기존 도구의 선택 해제는 바로 적용할 수 있습니다."
     },
     "ssh": {
       "addButton": "SSH 머신 추가",
       "badge": "SSH",
       "remove": "SSH 머신 제거",
       "removeConfirmTitle": "{{name}}을(를) 제거할까요?",
-      "removeConfirmMessage": "기기 목록에서 이 SSH 머신을 제거합니다. 기존 원격 모델은 별도로 제거할 때까지 유지됩니다.",
+      "removeConfirmMessage": "기기 목록에서 이 SSH 머신을 삭제하고 연결된 코딩 도구를 해제하며, CC Switch가 관리하는 원격 컨테이너와 서비스를 중지·제거합니다.",
       "removed": "SSH 머신이 제거되었습니다",
       "dialogTitle": "SSH 머신 추가",
-      "targetLabel": "SSH target",
+      "targetLabel": "SSH 대상",
       "targetPlaceholder": "ssh user@gpu-server -p 2222 또는 user@gpu-server:2222",
       "targetHint": "user@host, user@host:port, ssh:// 또는 ssh 명령어 전체를 붙여넣을 수 있습니다.",
       "unreachableBanner": "이 SSH 머신에 연결할 수 없습니다. 네트워크나 키 설정을 확인한 후 새로고침하세요.",
-      "nameLabel": "Display name (optional)",
-      "namePlaceholder": "Lab GPU server",
+      "nameLabel": "표시 이름 (선택)",
+      "namePlaceholder": "연구실 GPU 서버",
       "probe": "연결 테스트",
       "save": "저장",
       "added": "원격 머신이 추가되었습니다",
@@ -5472,7 +5482,9 @@
       "registryMirrorLabel": "컨테이너 레지스트리 미러",
       "registryMirrorPlaceholder": "docker.1ms.run",
       "hfEndpointLabel": "HuggingFace 미러 엔드포인트",
-      "hfEndpointPlaceholder": "https://hf-mirror.com"
+      "hfEndpointPlaceholder": "https://hf-mirror.com",
+      "keyAuthHint": "SSH 키로 비대화형 연결을 수행합니다 (ssh-copy-id 또는 ~/.ssh/config 설정 필요).",
+      "removeAffectedServices": "이 머신의 원격 서비스 {{count}}개도 함께 중지·제거됩니다: {{names}}"
     },
     "errors": {
       "loadFailed": "로컬 모델 목록을 불러오지 못했습니다",
@@ -5480,9 +5492,39 @@
     },
     "remove": {
       "title": "{{name}} 제거",
-      "message": "This disconnects the model from your tools and removes it from your managed list.",
+      "message": "도구에서 이 모델 연결을 해제하고 관리 목록에서 제거합니다.",
       "deleteWeights": "다운로드된 모델 파일도 삭제",
-      "success": "로컬 모델이 제거되었습니다"
+      "success": "로컬 모델이 제거되었습니다",
+      "boundToolsWarning": "현재 연결된 도구: {{tools}}. 제거 시 연결이 해제됩니다.",
+      "deleteWeightsWithSize": "다운로드된 로컬 모델 파일도 삭제 (약 {{gb}} GB)"
+    },
+    "start": {
+      "success": "모델 서비스를 시작했습니다"
+    },
+    "stop": {
+      "confirmTitle": "{{name}}을(를) 중지할까요?",
+      "confirmMessage": "중지하면 연결된 코딩 도구({{tools}})의 연결도 해제되며 다시 사용하려면 재연결해야 합니다.",
+      "success": "모델 서비스를 중지했습니다",
+      "disconnectedSuccess": "모델을 중지하고 {{tools}} 연결을 해제했습니다"
+    },
+    "errorGuide": {
+      "technicalDetails": "기술 세부 정보 보기",
+      "windowsDllTitle": "Windows 런타임 라이브러리가 없습니다",
+      "windowsDllHint": "Microsoft Visual C++ Redistributable(GPU 사용 시 Vulkan Runtime 포함)을 설치한 뒤 다시 시도하세요.",
+      "diskFullTitle": "디스크 여유 공간이 부족합니다",
+      "diskFullHint": "디스크 공간을 확보하거나 고급 설정에서 더 큰 캐시 경로를 지정하세요.",
+      "sshTitle": "SSH 연결 또는 키 인증에 실패했습니다",
+      "sshHint": "SSH 키 로그인(ssh-copy-id / ~/.ssh/config), 호스트 주소 및 방화벽을 확인하세요.",
+      "dockerTitle": "원격 Docker NVIDIA 런타임을 사용할 수 없습니다",
+      "dockerHint": "원격 호스트에 Docker와 NVIDIA Container Toolkit(nvidia-ctk)이 설치되어 있고 SSH 사용자가 docker를 실행할 수 있는지 확인하세요.",
+      "vramTitle": "GPU VRAM이 부족합니다",
+      "vramHint": "호스트 GPU 메모리를 비우거나 더 가벼운 양자화 레시피 또는 작은 모델을 선택하세요.",
+      "engineMissingTitle": "로컬 엔진이 준비되지 않았습니다",
+      "engineMissingHint": "선택한 엔진을 설치·실행하거나 자동 설정되는 llama.cpp 레시피로 전환하세요.",
+      "networkTitle": "모델 다운로드 네트워크 오류",
+      "networkHint": "네트워크, 프록시 또는 HuggingFace 미러 설정을 확인 후 다시 시도하세요(부분 다운로드 이어받기 지원).",
+      "cancelledHint": "사용자 요청으로 배포가 취소되었습니다.",
+      "genericHint": "아래 기술 세부 정보를 확인한 뒤 다시 시도하세요."
     }
   }
 }

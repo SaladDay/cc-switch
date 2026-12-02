@@ -4,11 +4,11 @@
   "stats": {
     "modelCount": 16,
     "hardwareCount": 6,
-    "recipeCount": 45,
+    "recipeCount": 44,
     "submissionCount": 28,
-    "benchmarkCount": 10,
+    "benchmarkCount": 9,
     "verifiedQuorumCount": 9,
-    "modelsSupporting1MContext": 4
+    "modelsSupporting1MContext": 3
   },
   "models": {
     "deepseek-r1-0528": {
@@ -209,9 +209,9 @@
         "headDim": 128
       },
       "context": {
-        "nativeMaxTokens": 131072,
-        "extendedMaxTokens": null,
-        "extensionMethod": "none"
+        "nativeMaxTokens": 32768,
+        "extendedMaxTokens": 131072,
+        "extensionMethod": "yarn"
       },
       "kvCache": {
         "attentionType": "gqa",
@@ -346,9 +346,9 @@
         "headDim": 128
       },
       "context": {
-        "nativeMaxTokens": 131072,
-        "extendedMaxTokens": null,
-        "extensionMethod": "none"
+        "nativeMaxTokens": 32768,
+        "extendedMaxTokens": 131072,
+        "extensionMethod": "yarn"
       },
       "kvCache": {
         "attentionType": "gqa",
@@ -391,9 +391,9 @@
         "headDim": 128
       },
       "context": {
-        "nativeMaxTokens": 131072,
-        "extendedMaxTokens": null,
-        "extensionMethod": "none"
+        "nativeMaxTokens": 32768,
+        "extendedMaxTokens": 131072,
+        "extensionMethod": "yarn"
       },
       "kvCache": {
         "attentionType": "gqa",
@@ -436,9 +436,9 @@
         "headDim": 128
       },
       "context": {
-        "nativeMaxTokens": 131072,
-        "extendedMaxTokens": null,
-        "extensionMethod": "none"
+        "nativeMaxTokens": 40960,
+        "extendedMaxTokens": 131072,
+        "extensionMethod": "yarn"
       },
       "kvCache": {
         "attentionType": "gqa",
@@ -481,14 +481,9 @@
         "headDim": 128
       },
       "context": {
-        "nativeMaxTokens": 262144,
-        "extendedMaxTokens": 1048576,
-        "extensionMethod": "yarn",
-        "ropeScaling": {
-          "ropeType": "yarn",
-          "factor": 4,
-          "originalMaxPositionEmbeddings": 262144
-        }
+        "nativeMaxTokens": 40960,
+        "extendedMaxTokens": 131072,
+        "extensionMethod": "yarn"
       },
       "kvCache": {
         "attentionType": "gqa",
@@ -510,8 +505,7 @@
       },
       "tags": [
         "flagship",
-        "moe",
-        "1m-context"
+        "moe"
       ],
       "status": "active"
     },
@@ -532,9 +526,9 @@
         "headDim": 128
       },
       "context": {
-        "nativeMaxTokens": 131072,
-        "extendedMaxTokens": null,
-        "extensionMethod": "none"
+        "nativeMaxTokens": 40960,
+        "extendedMaxTokens": 131072,
+        "extensionMethod": "yarn"
       },
       "kvCache": {
         "attentionType": "gqa",
@@ -628,9 +622,9 @@
         "headDim": 128
       },
       "context": {
-        "nativeMaxTokens": 131072,
-        "extendedMaxTokens": null,
-        "extensionMethod": "none"
+        "nativeMaxTokens": 40960,
+        "extendedMaxTokens": 131072,
+        "extensionMethod": "yarn"
       },
       "kvCache": {
         "attentionType": "gqa",
@@ -1214,7 +1208,7 @@
         "source": "huggingface",
         "repo": "mistralai/Devstral-Small-2505",
         "revision": "main",
-        "weightGb": 87.8,
+        "weightGb": 44.0,
         "format": "safetensors_bf16"
       },
       "contextPolicy": {
@@ -1231,7 +1225,13 @@
         "toolCallParser": "mistral",
         "reasoningParser": null,
         "extraArgs": [
-          "--enable-auto-tool-choice"
+          "--enable-auto-tool-choice",
+          "--tokenizer-mode",
+          "mistral",
+          "--config-format",
+          "mistral",
+          "--load-format",
+          "mistral"
         ],
         "supportedTpDegrees": [
           1,
@@ -1309,7 +1309,7 @@
         ]
       },
       "launchTemplate": {
-        "toolCallParser": "gemma",
+        "toolCallParser": null,
         "reasoningParser": null,
         "extraArgs": [
           "--enable-prefix-caching"
@@ -1377,7 +1377,8 @@
         "repo": "zai-org/GLM-4-32B-0414",
         "revision": "main",
         "weightGb": 34.0,
-        "format": "safetensors_bf16"
+        "format": "safetensors_bf16",
+        "downloadGb": 60.7
       },
       "contextPolicy": {
         "mode": "auto_fit",
@@ -1390,7 +1391,7 @@
         ]
       },
       "launchTemplate": {
-        "toolCallParser": "glm",
+        "toolCallParser": null,
         "reasoningParser": null,
         "extraArgs": [
           "--quantization",
